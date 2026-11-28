@@ -15,7 +15,7 @@ Open your agent (Claude Code, Codex or Cursor's agent) in the project and paste 
 ```md
 Set up xgmem (long-term memory MCP server) for this project. Skip any step that's already done, and don't ask me questions unless a step fails.
 
-1. Run `ONNXRUNTIME_NODE_INSTALL_CUDA=skip npx -y xgmem@latest --check` (on native Windows, run `npx -y xgmem@latest --check`). It installs xgmem, finds Node 22.13+ even if the default Node is older, and downloads the embedding model (~65MB, so allow a few minutes). If `npx` isn't found, tell me to install Node.js 22 or newer and stop. If the output doesn't end with `xgmem ok`, show me the output and stop.
+1. Run `ONNXRUNTIME_NODE_INSTALL_CUDA=skip npx -y xgmem@latest --check` (on native Windows, run `npx -y xgmem@latest --check`). It installs xgmem, finds Node 22.16+ even if the default Node is older, and downloads the embedding model (~65MB, so allow a few minutes). If `npx` isn't found, tell me to install Node.js 22.16 or newer and stop. If the output doesn't end with `xgmem ok`, show me the output and stop.
 2. Add the xgmem MCP server for the tool you are running in, if it isn't there yet:
    - Claude Code: claude mcp add xgmem --scope user -e ONNXRUNTIME_NODE_INSTALL_CUDA=skip -- npx -y xgmem@latest (on native Windows, end with `-- cmd /c npx -y xgmem@latest`). If `claude` isn't on PATH, which is the case when Claude Code runs only as an editor extension, use the `claude` binary inside the extension folder, e.g. ~/.vscode/extensions/anthropic.claude-code-*/resources/native-binary/claude (Cursor: ~/.cursor/extensions/...).
    - Codex: codex mcp add xgmem --env ONNXRUNTIME_NODE_INSTALL_CUDA=skip -- npx -y xgmem@latest
@@ -53,7 +53,7 @@ END
 
 ## Manual setup
 
-**1. Install Node.js 22.13+.** It doesn't have to be your default Node: if `npx` starts xgmem with an older one, xgmem looks for a newer install (nvm, fnm, volta, asdf, mise, n, Homebrew, nvm-windows) and uses that. Then run `npx -y xgmem@latest --check` once. It downloads the embedding model (~65MB) into `~/.xgmem/models`, so the first `remember` doesn't wait on it, and prints `xgmem ok`.
+**1. Install Node.js 22.16+.** Versions 22.13–22.15 have `node:sqlite` but not its FTS5 full-text search, which xgmem needs. It doesn't have to be your default Node: if `npx` starts xgmem with an older one, xgmem looks for a newer install (nvm, fnm, volta, asdf, mise, n, Homebrew, nvm-windows) and uses that. Then run `npx -y xgmem@latest --check` once. It downloads the embedding model (~65MB) into `~/.xgmem/models`, so the first `remember` doesn't wait on it, and prints `xgmem ok`.
 
 On Linux x64, set `ONNXRUNTIME_NODE_INSTALL_CUDA=skip` wherever xgmem is installed (the `--check` command and the MCP configs below). Without it, the installer of `onnxruntime-node` tries to download GPU files from a GitHub release that no longer exists, and the install fails with `Failed to download the binaries: 404`. xgmem runs on the CPU, so it doesn't need them. The configs below set it on every platform, where it's harmless.
 
@@ -144,7 +144,7 @@ ONNXRUNTIME_NODE_INSTALL_CUDA=skip npm install   # the env var matters on Linux 
 npm test   # builds, then runs an end-to-end check against the real server
 ```
 
-CI runs `npm test` on Ubuntu, macOS and Windows with Node 22.13 and 24.
+CI runs `npm test` on Ubuntu, macOS and Windows with Node 22.16 and 24.
 
 **Try a local build in your agent** by pointing the MCP config at it instead of `npx`:
 

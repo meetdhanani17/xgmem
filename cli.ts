@@ -9,7 +9,7 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
-const MIN: [number, number] = [22, 13]; // node:sqlite without a flag
+const MIN: [number, number] = [22, 16]; // node:sqlite with FTS5 (22.13-22.15 lack it)
 
 const parse = (v: string) => v.replace(/^v/, "").split(".").map(Number) as [number, number, number];
 const ok = (v: string) => {
@@ -64,7 +64,7 @@ function findNode(): { bin: string; version: string } | undefined {
     }
     if (seen.has(real)) continue;
     seen.add(real);
-    // The folder name usually holds the version (v22.13.0); otherwise ask the binary.
+    // The folder name usually holds the version (v22.16.0); otherwise ask the binary.
     let version = /v?(\d+\.\d+\.\d+)/.exec(c)?.[1] ?? "";
     if (!version)
       try {
@@ -84,7 +84,7 @@ if (ok(process.versions.node)) {
   if (!found) {
     console.error(
       `xgmem needs Node.js ${MIN.join(".")} or newer, but this is Node ${process.version} (${process.execPath}) ` +
-        `and no newer Node was found.\nInstall Node 22 or newer, for example \`nvm install 22\`, ` +
+        `and no newer Node was found.\nInstall Node 22.16 or newer, for example \`nvm install 22\`, ` +
         `\`brew install node\` or https://nodejs.org, then start xgmem again.`,
     );
     process.exit(1);
