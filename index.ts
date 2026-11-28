@@ -535,6 +535,20 @@ server.setRequestHandler(CallToolRequestSchema, async (req) => {
   }
 });
 
-await server.connect(new StdioServerTransport());
-// Warm the model in the background (first run downloads ~65MB into MODEL_DIR).
-model().catch((e) => console.error("xgmem: failed to load embedding model:", e));
+// `xgmem --check` (run by the setup prompt): download the model now, so the first `remember`
+// doesn't wait on it inside an MCP request, then report and exit.
+if (process.argv.includes("--check")) {
+  console.log("Loading the embedding model (the first run downloads ~65MB)...");
+  try {
+    await (await model()).queryEmbed("check");
+    console.log(`xgmem ok: Node ${process.version}, model in ${MODEL_DIR}, database ${path.join(HOME, "xgmem.db")}`);
+  } catch (e) {
+    console.error("xgmem: failed to load embedding model:", e);
+    process.exitCode = 1;
+  }
+  // No process.exit(): exiting while onnxruntime's threads are alive aborts on macOS.
+} else {
+  await server.connect(new StdioServerTransport());
+  // Warm the model in the background (first run downloads ~65MB into MODEL_DIR).
+  model().catch((e) => console.error("xgmem: failed to load embedding model:", e));
+}

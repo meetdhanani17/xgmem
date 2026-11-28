@@ -2,7 +2,7 @@
 # Debian slim, not Alpine: onnxruntime-node ships glibc binaries only.
 FROM node:22-slim AS builder
 WORKDIR /app
-COPY package*.json tsconfig.json index.ts ./
+COPY package*.json tsconfig.json index.ts cli.ts ./
 # npm ci runs `prepare`, which builds dist/
 RUN npm ci && npm prune --omit=dev
 

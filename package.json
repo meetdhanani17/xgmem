@@ -1,6 +1,6 @@
 {
   "name": "xgmem",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "MCP memory server for coding agents: free-text memories with local vector + keyword search, shared across Claude Code, Cursor and other MCP clients",
   "keywords": [
     "mcp",
@@ -24,7 +24,7 @@
   },
   "type": "module",
   "bin": {
-    "xgmem": "dist/index.js"
+    "xgmem": "dist/cli.js"
   },
   "files": [
     "dist"
