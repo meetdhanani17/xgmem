@@ -1,46 +1,16 @@
-# xmem MCP Memory Server Dockerfile
-# Build stage
-FROM node:22.12-alpine AS builder
+# xgmem MCP memory server
+# Debian slim, not Alpine: onnxruntime-node ships glibc binaries only.
+FROM node:22-slim AS builder
 WORKDIR /app
+COPY package*.json tsconfig.json index.ts ./
+# npm ci runs `prepare`, which builds dist/
+RUN npm ci && npm prune --omit=dev
 
-RUN --mount=type=cache,target=/root/.npm npm install
-
-RUN --mount=type=cache,target=/root/.npm-production npm ci --ignore-scripts --omit-dev
-
-FROM node:22-alpine AS release
-
-COPY --from=builder /app/dist /app/dist
-COPY --from=builder /app/package.json /app/package.json
-COPY --from=builder /app/package-lock.json /app/package-lock.json
-
-ENV NODE_ENV=production
-
+FROM node:22-slim
 WORKDIR /app
-
-RUN npm ci --ignore-scripts --omit-dev
-
-# xmem MCP Memory Server Dockerfile
-# Build stage
-FROM node:22.12-alpine AS builder
-WORKDIR /app
-COPY package*.json ./
-COPY tsconfig.json ./
-COPY src ./src
-RUN npm install && npm run build
-
-# Release stage
-FROM node:22-alpine AS release
-WORKDIR /app
+COPY --from=builder /app/package.json ./
 COPY --from=builder /app/dist ./dist
-COPY --from=builder /app/package*.json ./
 COPY --from=builder /app/node_modules ./node_modules
-
-# Create a volume for persistent memory storage
-VOLUME ["/app/memories"]
-
-ENV NODE_ENV=production
-
-# By default, store all project memories in /app/memories
-ENV MEMORY_DIR_PATH=/app/memories
-
+ENV NODE_ENV=production XGMEM_HOME=/data XGMEM_MODEL_DIR=/data/models
+VOLUME ["/data"]
 ENTRYPOINT ["node", "dist/index.js"]

@@ -1,8 +1,8 @@
 {
   "name": "xgmem",
-  "version": "0.0.1",
-  "description": "MCP server for enabling memory of multiple projects for through a knowledge graph",
-  "license": "",
+  "version": "1.0.0",
+  "description": "MCP memory server for coding agents: free-text memories with local vector + keyword search, shared across Claude Code, Cursor and other MCP clients",
+  "license": "MIT",
   "author": "Meet Dhanani <meetdhanani@gmail.com>",
   "homepage": "https://github.com/meetdhanani17/xgmem",
   "bugs": "https://github.com/meetdhanani17/xgmem/issues",
@@ -17,18 +17,18 @@
     "build": "tsc && shx chmod +x dist/*.js",
     "prepare": "npm run build",
     "watch": "tsc --watch",
-    "test": "node --experimental-vm-modules node_modules/jest/bin/jest.js",
-    "test:watch": "node --experimental-vm-modules node_modules/jest/bin/jest.js --watch"
+    "test": "npm run build && node test.mjs"
   },
   "dependencies": {
-    "@modelcontextprotocol/sdk": "1.0.1"
+    "@modelcontextprotocol/sdk": "^1.32.2",
+    "fastembed": "^3.0.0"
   },
   "devDependencies": {
-    "@types/jest": "^29.5.14",
     "@types/node": "^22",
-    "jest": "^29.7.0",
     "shx": "^0.3.4",
-    "ts-jest": "^29.3.2",
     "typescript": "^5.6.2"
+  },
+  "engines": {
+    "node": ">=22.13"
   }
 }
