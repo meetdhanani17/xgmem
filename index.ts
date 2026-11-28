@@ -1,4 +1,7 @@
 #!/usr/bin/env node
+// xgmem: long-term memory shared across coding agents (Claude Code, Cursor, ...).
+// Agents store free-text memories; recall is hybrid search (fastembed ONNX vectors + SQLite FTS5 keywords).
+// Each project gets a generated xgmem.md index at its root so agents see what exists without a tool call.
 
 import { Server } from "@modelcontextprotocol/sdk/server/index.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
@@ -6,1029 +9,532 @@ import {
   CallToolRequestSchema,
   ListToolsRequestSchema,
 } from "@modelcontextprotocol/sdk/types.js";
-import { promises as fs } from "fs";
-import path from "path";
-import { fileURLToPath } from "url";
+import { EmbeddingModel, FlagEmbedding } from "fastembed";
+import { execFileSync } from "node:child_process";
+import { createHash } from "node:crypto";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { DatabaseSync } from "node:sqlite";
 
-// Define memory directory path using environment variable with fallback
-const defaultMemoryDir = path.join(
-  path.dirname(fileURLToPath(import.meta.url)),
-  "memories"
-);
+const HOME = process.env.XGMEM_HOME ?? path.join(os.homedir(), ".xgmem");
+const MODEL_DIR =
+  process.env.XGMEM_MODEL_DIR ?? path.join(os.homedir(), ".xgmem", "models");
+const GLOBAL = "global";
+// bge-small truncates at 512 tokens, so long text is embedded in overlapping chunks.
+const CHUNK_CHARS = 1200;
+const CHUNK_OVERLAP = 200;
+const RRF_K = 60;
 
-// If MEMORY_DIR_PATH is just a directory name, put it in the same directory as the script
-const MEMORY_DIR_PATH = process.env.MEMORY_DIR_PATH
-  ? path.isAbsolute(process.env.MEMORY_DIR_PATH)
-    ? process.env.MEMORY_DIR_PATH
-    : path.join(
-        path.dirname(fileURLToPath(import.meta.url)),
-        process.env.MEMORY_DIR_PATH
-      )
-  : defaultMemoryDir;
-
-// We are storing our memory using entities, relations, and observations in a graph structure
-interface Entity {
-  name: string;
-  entityType: string;
-  observations: string[];
-  projectId?: string; // Project identifier
+fs.mkdirSync(HOME, { recursive: true });
+const db = new DatabaseSync(path.join(HOME, "xgmem.db"));
+// WAL + busy_timeout: several clients (one server process each) can share the file.
+db.exec(`
+  PRAGMA journal_mode = WAL;
+  PRAGMA busy_timeout = 5000;
+  PRAGMA foreign_keys = ON;
+  CREATE TABLE IF NOT EXISTS memories (
+    id INTEGER PRIMARY KEY,
+    project TEXT NOT NULL,          -- 'git:<root commit>', else the project root path, or 'global'
+    root TEXT NOT NULL DEFAULT '',  -- where the project was last seen on disk ('' for global)
+    title TEXT NOT NULL,
+    content TEXT NOT NULL,
+    tags TEXT NOT NULL DEFAULT '',
+    files TEXT NOT NULL DEFAULT '{}', -- JSON {path: sha1 of content when saved}
+    updated_at TEXT NOT NULL,
+    UNIQUE (project, title)
+  );
+  CREATE TABLE IF NOT EXISTS chunks (
+    memory_id INTEGER NOT NULL REFERENCES memories(id) ON DELETE CASCADE,
+    vec BLOB NOT NULL
+  );
+  CREATE INDEX IF NOT EXISTS chunks_memory ON chunks(memory_id);
+  CREATE VIRTUAL TABLE IF NOT EXISTS memories_fts USING fts5(title, content, tags);
+`);
+// Databases from before `root` existed: their project key was the root path.
+const cols = db.prepare("PRAGMA table_info(memories)").all() as { name: string }[];
+if (!cols.some((c) => c.name === "root")) {
+  try {
+    db.exec(`ALTER TABLE memories ADD COLUMN root TEXT NOT NULL DEFAULT '';
+             UPDATE memories SET root = project WHERE project <> '${GLOBAL}';`);
+  } catch {} // another server process migrated it first
 }
 
-interface Relation {
-  from: string;
-  to: string;
-  relationType: string;
-  projectId?: string; // Project identifier
+interface Memory {
+  id: number;
+  project: string;
+  root: string;
+  title: string;
+  content: string;
+  tags: string;
+  files: string;
+  updated_at: string;
 }
 
-interface KnowledgeGraph {
-  entities: Entity[];
-  relations: Relation[];
+// ---------- embeddings ----------
+
+let modelPromise: Promise<FlagEmbedding> | undefined;
+const model = () =>
+  (modelPromise ??= FlagEmbedding.init({
+    model: EmbeddingModel.BGESmallENV15,
+    cacheDir: MODEL_DIR,
+    showDownloadProgress: false, // progress output must never reach stdout (MCP channel)
+  }).catch((e) => {
+    modelPromise = undefined; // retry on next call
+    throw e;
+  }));
+
+const normalize = (v: number[]) => {
+  const n = Math.hypot(...v) || 1;
+  return Float32Array.from(v, (x) => x / n);
+};
+const toBlob = (v: Float32Array) =>
+  new Uint8Array(v.buffer, v.byteOffset, v.byteLength);
+const fromBlob = (b: Uint8Array) => new Float32Array(b.slice().buffer);
+
+function chunk(text: string): string[] {
+  const out: string[] = [];
+  for (let i = 0; i < text.length; i += CHUNK_CHARS - CHUNK_OVERLAP) {
+    out.push(text.slice(i, i + CHUNK_CHARS));
+    if (i + CHUNK_CHARS >= text.length) break;
+  }
+  return out;
 }
 
-// The ProjectMemoryManager class contains all operations to interact with project-specific memory
-
-/**
- * ProjectObservation describes a set of observations for a single entity in a project.
- */
-interface ProjectObservation {
-  entityName: string;
-  contents: string[];
+async function embedPassages(title: string, content: string) {
+  const m = await model();
+  const vecs: Float32Array[] = [];
+  const texts = chunk(content).map((c) => `${title}\n${c}`);
+  for await (const batch of m.passageEmbed(texts, 16))
+    vecs.push(...batch.map(normalize));
+  return vecs;
 }
 
-/**
- * ProjectObservationsFile describes the structure of the observations file per project.
- */
-interface ProjectObservationsFile {
-  projectId: string;
-  observations: ProjectObservation[];
+// ---------- helpers ----------
+
+function str(v: unknown, field: string): string {
+  if (typeof v !== "string" || !v.trim())
+    throw new Error(`${field} must be a non-empty string`);
+  return v.trim();
 }
 
-export class ProjectMemoryManager {
-  private async ensureMemoryDirExists(): Promise<void> {
-    try {
-      await fs.mkdir(MEMORY_DIR_PATH, { recursive: true });
-    } catch (error) {
-      console.error("Error creating memory directory:", error);
-      throw error;
-    }
-  }
+function strList(v: unknown): string[] {
+  if (v == null) return [];
+  if (!Array.isArray(v) || v.some((x) => typeof x !== "string"))
+    throw new Error("tags/files must be arrays of strings");
+  return v.map((x: string) => x.trim()).filter(Boolean);
+}
 
-  private getProjectFilePath(projectId: string): string {
-    return path.join(MEMORY_DIR_PATH, `${projectId}.json`);
-  }
+interface Project {
+  key: string; // stored in memories.project
+  root: string; // folder on disk right now
+  git: boolean;
+}
 
-  private async loadProjectGraph(projectId: string): Promise<KnowledgeGraph> {
-    await this.ensureMemoryDirExists();
-    const filePath = this.getProjectFilePath(projectId);
-
-    try {
-      const data = await fs.readFile(filePath, "utf-8");
-      const lines = data.split("\n").filter((line) => line.trim() !== "");
-      return lines.reduce(
-        (graph: KnowledgeGraph, line) => {
-          const item = JSON.parse(line);
-          if (item.type === "entity") graph.entities.push(item as Entity);
-          if (item.type === "relation") graph.relations.push(item as Relation);
-          return graph;
-        },
-        { entities: [], relations: [] }
-      );
-    } catch (error) {
-      if (
-        error instanceof Error &&
-        "code" in error &&
-        (error as any).code === "ENOENT"
-      ) {
-        return { entities: [], relations: [] };
-      }
-      throw error;
-    }
-  }
-
-  private async saveProjectGraph(
-    projectId: string,
-    graph: KnowledgeGraph
-  ): Promise<void> {
-    await this.ensureMemoryDirExists();
-    const filePath = this.getProjectFilePath(projectId);
-    // Ensure all parent directories exist for nested project IDs
-    await fs.mkdir(path.dirname(filePath), { recursive: true });
-
-    const lines = [
-      ...graph.entities.map((e) => JSON.stringify({ type: "entity", ...e })),
-      ...graph.relations.map((r) => JSON.stringify({ type: "relation", ...r })),
-    ];
-    await fs.writeFile(filePath, lines.join("\n"));
-  }
-
-  async listProjects(): Promise<string[]> {
-    await this.ensureMemoryDirExists();
-
-    try {
-      const files = await fs.readdir(MEMORY_DIR_PATH);
-      return files
-        .filter((file) => file.endsWith(".json"))
-        .map((file) => path.basename(file, ".json"));
-    } catch (error) {
-      console.error("Error listing projects:", error);
-      return [];
-    }
-  }
-
-  async createEntities(
-    projectId: string,
-    entities: Entity[]
-  ): Promise<Entity[]> {
-    const graph = await this.loadProjectGraph(projectId);
-
-    // Add projectId to each entity
-    const entitiesWithProject = entities.map((entity) => ({
-      ...entity,
-      projectId,
-    }));
-
-    const newEntities = entitiesWithProject.filter(
-      (e) =>
-        !graph.entities.some((existingEntity) => existingEntity.name === e.name)
-    );
-
-    graph.entities.push(...newEntities);
-    await this.saveProjectGraph(projectId, graph);
-    return newEntities;
-  }
-
-  async createRelations(
-    projectId: string,
-    relations: Relation[]
-  ): Promise<Relation[]> {
-    const graph = await this.loadProjectGraph(projectId);
-
-    // Add projectId to each relation
-    const relationsWithProject = relations.map((relation) => ({
-      ...relation,
-      projectId,
-    }));
-
-    const newRelations = relationsWithProject.filter(
-      (r) =>
-        !graph.relations.some(
-          (existingRelation) =>
-            existingRelation.from === r.from &&
-            existingRelation.to === r.to &&
-            existingRelation.relationType === r.relationType
-        )
-    );
-
-    graph.relations.push(...newRelations);
-    await this.saveProjectGraph(projectId, graph);
-    return newRelations;
-  }
-
-  async addObservations(
-    projectId: string,
-    observations: { entityName: string; contents: string[] }[]
-  ): Promise<{ entityName: string; addedObservations: string[] }[]> {
-    const graph = await this.loadProjectGraph(projectId);
-
-    const results = observations.map((o) => {
-      const entity = graph.entities.find((e) => e.name === o.entityName);
-      if (!entity) {
-        throw new Error(
-          `Entity with name ${o.entityName} not found in project ${projectId}`
-        );
-      }
-
-      const newObservations = o.contents.filter(
-        (content) => !entity.observations.includes(content)
-      );
-
-      entity.observations.push(...newObservations);
-      return { entityName: o.entityName, addedObservations: newObservations };
+/** Oldest commit's hash: the same for every clone of a repo, wherever it lives. */
+function rootCommit(root: string): string | null {
+  // ponytail: a shallow clone's oldest commit isn't the real root, so shallow clones keep path keys.
+  if (fs.existsSync(path.join(root, ".git", "shallow"))) return null;
+  try {
+    const out = execFileSync("git", ["rev-list", "--max-parents=0", "HEAD"], {
+      cwd: root,
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "ignore"],
+      timeout: 5000,
     });
-
-    await this.saveProjectGraph(projectId, graph);
-    return results;
-  }
-
-  async deleteEntities(
-    projectId: string,
-    entityNames: string[]
-  ): Promise<void> {
-    const graph = await this.loadProjectGraph(projectId);
-
-    graph.entities = graph.entities.filter(
-      (e) => !entityNames.includes(e.name)
-    );
-
-    graph.relations = graph.relations.filter(
-      (r) => !entityNames.includes(r.from) && !entityNames.includes(r.to)
-    );
-
-    await this.saveProjectGraph(projectId, graph);
-  }
-
-  async deleteObservations(
-    projectId: string,
-    deletions: { entityName: string; observations: string[] }[]
-  ): Promise<void> {
-    const graph = await this.loadProjectGraph(projectId);
-
-    deletions.forEach((d) => {
-      const entity = graph.entities.find((e) => e.name === d.entityName);
-      if (entity) {
-        entity.observations = entity.observations.filter(
-          (obs) => !d.observations.includes(obs)
-        );
-      }
-    });
-
-    await this.saveProjectGraph(projectId, graph);
-  }
-
-  async deleteRelations(
-    projectId: string,
-    relations: Relation[]
-  ): Promise<void> {
-    const graph = await this.loadProjectGraph(projectId);
-
-    graph.relations = graph.relations.filter(
-      (r) =>
-        !relations.some(
-          (delRelation) =>
-            r.from === delRelation.from &&
-            r.to === delRelation.to &&
-            r.relationType === delRelation.relationType
-        )
-    );
-
-    await this.saveProjectGraph(projectId, graph);
-  }
-
-  async readGraph(projectId: string): Promise<KnowledgeGraph> {
-    return this.loadProjectGraph(projectId);
-  }
-
-  // Search within a specific project
-  async searchNodes(projectId: string, query: string): Promise<KnowledgeGraph> {
-    const graph = await this.loadProjectGraph(projectId);
-    const lowercaseQuery = query.toLowerCase();
-
-    // Filter entities
-    const filteredEntities = graph.entities.filter(
-      (e) =>
-        e.name.toLowerCase().includes(lowercaseQuery) ||
-        e.entityType.toLowerCase().includes(lowercaseQuery) ||
-        e.observations.some((obs) => obs.toLowerCase().includes(lowercaseQuery))
-    );
-
-    // Get filtered entity names for relation filtering
-    const filteredEntityNames = new Set(filteredEntities.map((e) => e.name));
-
-    // Filter relations
-    const filteredRelations = graph.relations.filter(
-      (r) => filteredEntityNames.has(r.from) && filteredEntityNames.has(r.to)
-    );
-
-    const filteredGraph: KnowledgeGraph = {
-      entities: filteredEntities,
-      relations: filteredRelations,
-    };
-
-    return filteredGraph;
-  }
-
-  // Global search across all projects
-  async searchAllProjects(
-    query: string
-  ): Promise<{ [projectId: string]: KnowledgeGraph }> {
-    const projects = await this.listProjects();
-    const results: { [projectId: string]: KnowledgeGraph } = {};
-
-    for (const projectId of projects) {
-      const projectResults = await this.searchNodes(projectId, query);
-      if (
-        projectResults.entities.length > 0 ||
-        projectResults.relations.length > 0
-      ) {
-        results[projectId] = projectResults;
-      }
-    }
-
-    return results;
-  }
-
-  async openNodes(projectId: string, names: string[]): Promise<KnowledgeGraph> {
-    const graph = await this.loadProjectGraph(projectId);
-
-    // Filter entities
-    const filteredEntities = graph.entities.filter((e) =>
-      names.includes(e.name)
-    );
-
-    // Get filtered entity names for relation filtering
-    const filteredEntityNames = new Set(filteredEntities.map((e) => e.name));
-
-    // Filter relations
-    const filteredRelations = graph.relations.filter(
-      (r) => filteredEntityNames.has(r.from) && filteredEntityNames.has(r.to)
-    );
-
-    const filteredGraph: KnowledgeGraph = {
-      entities: filteredEntities,
-      relations: filteredRelations,
-    };
-
-    return filteredGraph;
-  }
-
-  // Copy memory between projects
-  async copyMemory(
-    sourceProjectId: string,
-    targetProjectId: string,
-    entityNames: string[]
-  ): Promise<void> {
-    const sourceGraph = await this.loadProjectGraph(sourceProjectId);
-    const targetGraph = await this.loadProjectGraph(targetProjectId);
-
-    // Find entities to copy
-    const entitiesToCopy = sourceGraph.entities.filter((e) =>
-      entityNames.includes(e.name)
-    );
-
-    // Find relations to copy (only those between copied entities)
-    const relationsToCopy = sourceGraph.relations.filter(
-      (r) => entityNames.includes(r.from) && entityNames.includes(r.to)
-    );
-
-    // Add entities to target if they don't exist
-    for (const entity of entitiesToCopy) {
-      const existingEntity = targetGraph.entities.find(
-        (e) => e.name === entity.name
-      );
-      if (!existingEntity) {
-        // Create a new entity with the target project ID
-        targetGraph.entities.push({
-          ...entity,
-          projectId: targetProjectId,
-        });
-      } else {
-        // Merge observations without duplicates
-        const newObservations = entity.observations.filter(
-          (obs) => !existingEntity.observations.includes(obs)
-        );
-        existingEntity.observations.push(...newObservations);
-      }
-    }
-
-    // Add relations to target if they don't exist
-    for (const relation of relationsToCopy) {
-      const relationExists = targetGraph.relations.some(
-        (r) =>
-          r.from === relation.from &&
-          r.to === relation.to &&
-          r.relationType === relation.relationType
-      );
-
-      if (!relationExists) {
-        // Create a new relation with the target project ID
-        targetGraph.relations.push({
-          ...relation,
-          projectId: targetProjectId,
-        });
-      }
-    }
-
-    await this.saveProjectGraph(targetProjectId, targetGraph);
-  }
-  /**
-   * Save observations for a specific project in the format:
-   * {
-   *   projectId: string,
-   *   observations: [{ entityName: string, contents: string[] }]
-   * }
-   * @param projectId The project identifier.
-   * @param observations Array of { entityName, contents } objects.
-   */
-  async saveProjectObservations(
-    projectId: string,
-    observations: ProjectObservation[]
-  ): Promise<void> {
-    const filePath = path.join(
-      MEMORY_DIR_PATH,
-      `${projectId}-observations.json`
-    );
-    await fs.mkdir(path.dirname(filePath), { recursive: true });
-    const data: ProjectObservationsFile = { projectId, observations };
-    await fs.writeFile(filePath, JSON.stringify(data, null, 2), "utf-8");
-  }
-
-  /**
-   * Load observations for a specific project.
-   * @param projectId The project identifier.
-   * @returns Array of observations for the project.
-   */
-  async loadProjectObservations(
-    projectId: string
-  ): Promise<ProjectObservationsFile | null> {
-    const filePath = path.join(
-      MEMORY_DIR_PATH,
-      `${projectId}-observations.json`
-    );
-    try {
-      const data = await fs.readFile(filePath, "utf-8");
-      return JSON.parse(data) as ProjectObservationsFile;
-    } catch (err: any) {
-      if (err.code === "ENOENT") return null;
-      throw err;
-    }
+    return out.split(/\s+/).filter(Boolean).sort()[0] ?? null; // several roots: pick one deterministically
+  } catch {
+    return null; // git missing, or no commits yet
   }
 }
 
-const projectMemoryManager = new ProjectMemoryManager();
+const gitIds = new Map<string, string | null>();
 
-// The server instance and tools exposed to the model
+/** Project for a path: nearest ancestor with .git (keyed by root commit), else the path itself. */
+function resolveProject(p: unknown): Project | null {
+  if (p == null || p === "") return null;
+  const dir = fs.realpathSync.native(path.resolve(str(p, "projectPath")));
+  let root = dir;
+  let git = false;
+  for (let d = dir; ; d = path.dirname(d)) {
+    if (fs.existsSync(path.join(d, ".git"))) {
+      [root, git] = [d, true];
+      break;
+    }
+    if (path.dirname(d) === d) break;
+  }
+  if (!gitIds.has(root)) gitIds.set(root, git ? rootCommit(root) : null);
+  const id = gitIds.get(root);
+  const key = id ? `git:${id}` : root;
+  // Adopt rows saved under the old path key, and record where the project lives now (it may have moved).
+  if (key !== root) db.prepare("UPDATE OR IGNORE memories SET project = ? WHERE project = ?").run(key, root);
+  db.prepare("UPDATE memories SET root = ? WHERE project = ? AND root <> ?").run(root, key, root);
+  return { key, root, git };
+}
+
+// Global memories have no root, so their file paths resolve as given (use absolute paths).
+const rootOf = (m: { project: string; root: string }) => (m.project === GLOBAL ? process.cwd() : m.root);
+
+function hashFile(root: string, file: string): string {
+  try {
+    return createHash("sha1").update(fs.readFileSync(path.resolve(root, file))).digest("hex");
+  } catch {
+    return "missing";
+  }
+}
+
+function trackedFiles(m: Memory): Record<string, string> {
+  try {
+    return JSON.parse(m.files || "{}");
+  } catch {
+    return {}; // rows from before content tracking: untracked
+  }
+}
+
+/** Files a memory covers whose content changed since it was saved, so agents don't trust stale notes. */
+function changedFiles(m: Memory): string[] {
+  return Object.entries(trackedFiles(m))
+    .filter(([f, h]) => hashFile(rootOf(m), f) !== h)
+    .map(([f]) => f);
+}
+
+function writeDigest(project: string, root: string) {
+  const rows = db
+    .prepare(
+      "SELECT id, title, tags, updated_at FROM memories WHERE project = ? ORDER BY updated_at DESC"
+    )
+    .all(project) as unknown as Memory[];
+  const isGlobal = project === GLOBAL;
+  const dir = isGlobal ? HOME : root;
+  if (!fs.existsSync(dir)) return; // project moved away since it was last seen; next call there rewrites it
+  const file = path.join(dir, "xgmem.md");
+  const lines = [
+    "# xgmem memory index",
+    "",
+    "<!-- Generated by xgmem. Do not edit by hand: use the remember / forget tools. -->",
+    "",
+    isGlobal
+      ? "Global memories shared by every project."
+      : `Memories for this project. Before reading code to answer a question, call the xgmem \`recall\` tool with a short query and projectPath \`${root}\` to get the full text. Save non-obvious findings with \`remember\`. After changing code, call \`stale\` and update the memories it lists.`,
+    "",
+    ...(rows.length
+      ? rows.map(
+          (r) =>
+            `- #${r.id} ${r.title}${r.tags ? ` [${r.tags}]` : ""} (${r.updated_at.slice(0, 10)})`
+        )
+      : ["_No memories yet._"]),
+  ];
+  fs.writeFileSync(file, lines.join("\n") + "\n");
+}
+
+function tx<T>(fn: () => T): T {
+  db.exec("BEGIN IMMEDIATE");
+  try {
+    const r = fn();
+    db.exec("COMMIT");
+    return r;
+  } catch (e) {
+    db.exec("ROLLBACK");
+    throw e;
+  }
+}
+
+// ---------- tools ----------
+
+async function remember(a: Record<string, unknown>) {
+  const title = str(a.title, "title").replace(/\s+/g, " ").slice(0, 200);
+  const content = str(a.content, "content");
+  const pr = resolveProject(a.projectPath);
+  const project = pr?.key ?? GLOBAL;
+  const root = pr?.root ?? "";
+  const tags = strList(a.tags).join(", ");
+  const files = JSON.stringify(
+    Object.fromEntries(strList(a.files).map((f) => [f, hashFile(rootOf({ project, root }), f)]))
+  );
+  const vecs = await embedPassages(title, content); // outside the transaction: slow
+
+  const { id, updated } = tx(() => {
+    const existing = db
+      .prepare("SELECT id FROM memories WHERE project = ? AND title = ?")
+      .get(project, title) as { id: number } | undefined;
+    const now = new Date().toISOString();
+    let id: number;
+    if (existing) {
+      id = existing.id;
+      db.prepare(
+        "UPDATE memories SET content = ?, tags = ?, files = ?, updated_at = ? WHERE id = ?"
+      ).run(content, tags, files, now, id);
+      db.prepare("DELETE FROM chunks WHERE memory_id = ?").run(id);
+      db.prepare("DELETE FROM memories_fts WHERE rowid = ?").run(id);
+    } else {
+      id = Number(
+        db
+          .prepare(
+            "INSERT INTO memories (project, root, title, content, tags, files, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)"
+          )
+          .run(project, root, title, content, tags, files, now).lastInsertRowid
+      );
+    }
+    db.prepare(
+      "INSERT INTO memories_fts (rowid, title, content, tags) VALUES (?, ?, ?, ?)"
+    ).run(id, title, content, tags);
+    const ins = db.prepare("INSERT INTO chunks (memory_id, vec) VALUES (?, ?)");
+    for (const v of vecs) ins.run(id, toBlob(v));
+    return { id, updated: !!existing };
+  });
+
+  writeDigest(project, root);
+  return `${updated ? "Updated" : "Saved"} memory #${id} "${title}" (${project === GLOBAL ? "global" : root}).`;
+}
+
+// Results within this similarity of the best match come back in full; the rest as one-liners.
+// ponytail: tuned on a handful of queries (best ~0.8, unrelated ~0.6-0.7); revisit with more data.
+const FULL_MARGIN = 0.05;
+
+function fullText(m: Memory, similarity?: number) {
+  const changed = changedFiles(m);
+  const files = Object.keys(trackedFiles(m));
+  const meta = [
+    m.project === GLOBAL ? "global" : path.basename(m.root),
+    `updated ${m.updated_at.slice(0, 10)}`,
+    similarity != null && `similarity ${similarity.toFixed(2)}`,
+  ].filter(Boolean);
+  const header = [
+    `## #${m.id} ${m.title}`,
+    `_${meta.join(" · ")}_`,
+    m.tags && `tags: ${m.tags}`,
+    files.length > 0 && `files: ${files.join(", ")}`,
+    changed.length > 0 &&
+      `⚠ STALE: ${changed.join(", ")} changed since this was saved. Re-read them, then update this memory with remember (same title).`,
+  ].filter(Boolean);
+  return `${header.join("\n")}\n\n${m.content}`;
+}
+
+async function recall(a: Record<string, unknown>) {
+  const get = db.prepare("SELECT * FROM memories WHERE id = ?");
+  if (a.ids != null) {
+    const ids = Array.isArray(a.ids) ? a.ids.map(Number) : [];
+    if (!ids.length || ids.some((i) => !Number.isInteger(i)))
+      throw new Error("ids must be a non-empty array of memory ids");
+    return ids
+      .map((id) => {
+        const m = get.get(id) as unknown as Memory | undefined;
+        return m ? fullText(m) : `#${id}: no such memory.`;
+      })
+      .join("\n\n");
+  }
+
+  const query = str(a.query, "query");
+  const limit = Math.min(Math.max(Number(a.limit ?? 5) || 5, 1), 20);
+  const pr = resolveProject(a.projectPath);
+  // Outside any git repo (e.g. a parent folder of several repos): also search projects below it.
+  const below = pr && !pr.git ? path.join(pr.root, path.sep) : null;
+  const scope = !pr
+    ? ""
+    : below
+      ? "AND (m.project IN (?, 'global') OR substr(m.root, 1, ?) = ?)"
+      : "AND m.project IN (?, 'global')";
+  const params: (string | number)[] = !pr ? [] : below ? [pr.key, below.length, below] : [pr.key];
+
+  // Vector ranking: best-matching chunk per memory.
+  // ponytail: brute-force dot product over all chunks; fine to ~100k chunks, add sqlite-vec if recall gets slow.
+  const q = normalize(await (await model()).queryEmbed(query));
+  const best = new Map<number, number>();
+  const chunkRows = db
+    .prepare(
+      `SELECT c.memory_id AS id, c.vec FROM chunks c JOIN memories m ON m.id = c.memory_id WHERE 1 ${scope}`
+    )
+    .all(...params) as unknown as { id: number; vec: Uint8Array }[];
+  for (const r of chunkRows) {
+    const v = fromBlob(r.vec);
+    let s = 0;
+    for (let i = 0; i < v.length; i++) s += v[i] * q[i];
+    if (s > (best.get(r.id) ?? -Infinity)) best.set(r.id, s);
+  }
+  const vecRank = [...best].sort((x, y) => y[1] - x[1]).map(([id]) => id);
+
+  // Keyword ranking (BM25). Terms are quoted so user text can't break FTS5 syntax.
+  const terms = query.match(/[\p{L}\p{N}_]+/gu) ?? [];
+  const kwRank = terms.length
+    ? (
+        db
+          .prepare(
+            `SELECT memories_fts.rowid AS id FROM memories_fts JOIN memories m ON m.id = memories_fts.rowid
+             WHERE memories_fts MATCH ? ${scope} ORDER BY bm25(memories_fts) LIMIT 100`
+          )
+          .all(terms.map((t) => `"${t}"`).join(" OR "), ...params) as unknown as { id: number }[]
+      ).map((r) => r.id)
+    : [];
+
+  // Reciprocal rank fusion of both lists.
+  const score = new Map<number, number>();
+  const fuse = (ids: number[]) =>
+    ids.forEach((id, i) => score.set(id, (score.get(id) ?? 0) + 1 / (RRF_K + i + 1)));
+  fuse(vecRank.slice(0, 100));
+  fuse(kwRank);
+  const top = [...score].sort((x, y) => y[1] - x[1]).slice(0, limit).map(([id]) => id);
+  if (!top.length) return "No memories found.";
+
+  // Best match (and any close to it) in full; weaker matches as one-liners the agent can fetch by id.
+  const sim = (id: number) => best.get(id) ?? 0;
+  const isFull = (id: number, i: number) => i === 0 || sim(id) > sim(top[0]) - FULL_MARGIN;
+  const rows = top.map((id) => get.get(id) as unknown as Memory);
+  const out = rows.filter((m, i) => isFull(m.id, i)).map((m) => fullText(m, sim(m.id)));
+  const brief = rows.filter((m, i) => !isFull(m.id, i));
+  if (brief.length) {
+    const lines = brief.map((m) => {
+      const text = m.content.replace(/\s+/g, " ");
+      const snippet = text.length > 100 ? text.slice(0, 100) + "…" : text;
+      const stale = changedFiles(m).length > 0 ? " · ⚠ STALE" : "";
+      return `- #${m.id} ${m.title} · similarity ${sim(m.id).toFixed(2)}${stale} · ${snippet}`;
+    });
+    out.push(
+      `Weaker matches (call recall with ids [${brief.map((m) => m.id).join(", ")}] for full text):\n${lines.join("\n")}`
+    );
+  }
+  return out.join("\n\n");
+}
+
+function stale(a: Record<string, unknown>) {
+  const pr = resolveProject(a.projectPath);
+  if (!pr) throw new Error("projectPath is required");
+  const rows = db
+    .prepare("SELECT * FROM memories WHERE project = ? AND files NOT IN ('', '{}')")
+    .all(pr.key) as unknown as Memory[];
+  const hits = rows
+    .map((m) => ({ m, changed: changedFiles(m) }))
+    .filter((x) => x.changed.length > 0);
+  if (!hits.length) return "All memories with tracked files are up to date.";
+  return [
+    "These memories describe files that changed since they were saved. Re-read the files, then call remember with the same title to update each one (or forget it if it no longer applies):",
+    ...hits.map(({ m, changed }) => `- #${m.id} ${m.title} (changed: ${changed.join(", ")})`),
+  ].join("\n");
+}
+
+function forget(a: Record<string, unknown>) {
+  const id = Number(a.id);
+  if (!Number.isInteger(id)) throw new Error("id must be an integer");
+  const m = db.prepare("SELECT project, root, title FROM memories WHERE id = ?").get(id) as
+    | { project: string; root: string; title: string }
+    | undefined;
+  if (!m) throw new Error(`No memory #${id}`);
+  tx(() => {
+    db.prepare("DELETE FROM memories WHERE id = ?").run(id); // chunks cascade
+    db.prepare("DELETE FROM memories_fts WHERE rowid = ?").run(id);
+  });
+  writeDigest(m.project, m.root);
+  return `Deleted memory #${id} "${m.title}".`;
+}
+
+// ---------- MCP server ----------
+
+const projectPathProp = {
+  type: "string",
+  description:
+    "Absolute path of the project (any folder inside it; the git root is used). A folder outside any git repo also searches the projects below it. Omit for global memory.",
+};
+
 const server = new Server(
+  { name: "xgmem", version: "1.0.0" },
   {
-    name: "project-memory-server",
-    version: "1.0.0",
-  },
-  {
-    capabilities: {
-      tools: {},
-    },
+    capabilities: { tools: {} },
+    instructions:
+      "xgmem is long-term memory shared across coding agents and tools. Before exploring code to answer a question about a project, call `recall` with a short query and the project's root path; it is far cheaper than reading files. After learning something non-obvious (architecture, decisions and why, gotchas, where things live, conventions), call `remember` and list the files it describes in `files`. After you change code, call `stale` and update every memory it lists with `remember` (same title replaces), so memory always matches the latest code. Each project's list of memory titles is in xgmem.md at its root.",
   }
 );
 
-server.setRequestHandler(ListToolsRequestSchema, async () => {
-  // Tool for adding project-based observations
-  // Call with: { projectId: string, observations: [{ entityName: string, contents: string[] }] }
-  // This will be stored in <MEMORY_DIR_PATH>/<projectId>-observations.json
-  // To retrieve, use the get_observations tool (see below)
-  return {
-    tools: [
-      // Tool for saving observations to a separate file
-      {
-        name: "save_project_observations",
-        description:
-          "Save observations for a project to a separate file in the format { projectId, observations: [{ entityName, contents: [...] }] }.",
-        inputSchema: {
-          type: "object",
-          properties: {
-            projectId: {
-              type: "string",
-              description: "The project identifier",
-            },
-            observations: {
-              type: "array",
-              description: "An array of observation objects to add",
-              items: {
-                type: "object",
-                properties: {
-                  entityName: {
-                    type: "string",
-                    description: "The entity name",
-                  },
-                  contents: {
-                    type: "array",
-                    items: { type: "string" },
-                    description: "The array of observation strings",
-                  },
-                },
-                required: ["entityName", "contents"],
-              },
-            },
+server.setRequestHandler(ListToolsRequestSchema, async () => ({
+  tools: [
+    {
+      name: "remember",
+      description:
+        "Save a memory as free text (can be long). Saving again with the same title in the same project replaces it. Store what code can't tell you quickly: architecture, decisions and why, gotchas, where things live.",
+      inputSchema: {
+        type: "object",
+        properties: {
+          title: { type: "string", description: "Short one-line title, shown in xgmem.md" },
+          content: { type: "string", description: "The full memory text" },
+          projectPath: projectPathProp,
+          tags: { type: "array", items: { type: "string" } },
+          files: {
+            type: "array",
+            items: { type: "string" },
+            description:
+              "Files this memory describes (relative to the project root). Their content is fingerprinted so `stale` and `recall` can flag the memory when they change.",
           },
-          required: ["projectId", "observations"],
         },
+        required: ["title", "content"],
       },
-      // Tool for getting observations from the separate file
-      {
-        name: "get_project_observations",
-        description:
-          "Get all observations saved in the separate file for a given projectId.",
-        inputSchema: {
-          type: "object",
-          properties: {
-            projectId: {
-              type: "string",
-              description: "The project identifier",
-            },
+    },
+    {
+      name: "recall",
+      description:
+        "Search memories by meaning and keywords. The best matches come back in full, weaker ones as one-line summaries; pass their `ids` to read them in full. With projectPath, searches that project plus global memories; without it, searches everything.",
+      inputSchema: {
+        type: "object",
+        properties: {
+          query: { type: "string" },
+          projectPath: projectPathProp,
+          limit: { type: "number", description: "Max results (default 5, max 20)" },
+          ids: {
+            type: "array",
+            items: { type: "number" },
+            description: "Instead of searching, return these memories in full (ids from a previous recall or xgmem.md)",
           },
-          required: ["projectId"],
         },
       },
-      // Tool for adding observations to the graph entities
-      {
-        name: "add_graph_observations",
-        description:
-          "Add new observations to existing entities in the project knowledge graph.",
-        inputSchema: {
-          type: "object",
-          properties: {
-            projectId: {
-              type: "string",
-              description: "The project identifier",
-            },
-            observations: {
-              type: "array",
-              description:
-                "An array of observation objects to add to graph entities.",
-              items: {
-                type: "object",
-                properties: {
-                  entityName: {
-                    type: "string",
-                    description:
-                      "The entity name in the graph to add observations to.",
-                  },
-                  contents: {
-                    type: "array",
-                    items: { type: "string" },
-                    description: "The array of observation strings",
-                  },
-                },
-                required: ["entityName", "contents"],
-              },
-            },
-          },
-          required: ["projectId", "observations"],
-        },
+    },
+    {
+      name: "stale",
+      description:
+        "List this project's memories whose files changed since they were saved. Call after editing code, then refresh each listed memory with remember (same title).",
+      inputSchema: {
+        type: "object",
+        properties: { projectPath: { ...projectPathProp, description: "Absolute path of the project" } },
+        required: ["projectPath"],
       },
-      // ...existing tools below
-      {
-        name: "list_projects",
-        description: "List all projects with stored memory",
-        inputSchema: {
-          type: "object",
-          properties: {},
-        },
+    },
+    {
+      name: "forget",
+      description: "Delete a memory by id (ids are shown in xgmem.md and recall results).",
+      inputSchema: {
+        type: "object",
+        properties: { id: { type: "number" } },
+        required: ["id"],
       },
-      {
-        name: "create_entities",
-        description:
-          "Create multiple new entities in the project knowledge graph",
-        inputSchema: {
-          type: "object",
-          properties: {
-            projectId: {
-              type: "string",
-              description: "The project identifier",
-            },
-            entities: {
-              type: "array",
-              description: "An array of entities to create",
-              items: {
-                type: "object",
-                properties: {
-                  name: {
-                    type: "string",
-                    description: "The name of the entity",
-                  },
-                  entityType: {
-                    type: "string",
-                    description: "The type of the entity",
-                  },
-                  observations: {
-                    type: "array",
-                    items: { type: "string" },
-                    description:
-                      "An array of observation contents associated with the entity",
-                  },
-                },
-                required: ["name", "entityType", "observations"],
-              },
-            },
-          },
-          required: ["projectId", "entities"],
-        },
-      },
-      {
-        name: "create_relations",
-        description:
-          "Create multiple new relations between entities in the project knowledge graph",
-        inputSchema: {
-          type: "object",
-          properties: {
-            projectId: {
-              type: "string",
-              description: "The project identifier",
-            },
-            relations: {
-              type: "array",
-              description: "An array of relations to create",
-              items: {
-                type: "object",
-                properties: {
-                  from: {
-                    type: "string",
-                    description:
-                      "The name of the entity where the relation starts",
-                  },
-                  to: {
-                    type: "string",
-                    description:
-                      "The name of the entity where the relation ends",
-                  },
-                  relationType: {
-                    type: "string",
-                    description: "The type of the relation",
-                  },
-                },
-                required: ["from", "to", "relationType"],
-              },
-            },
-          },
-          required: ["projectId", "relations"],
-        },
-      },
-      {
-        name: "delete_entities",
-        description:
-          "Delete multiple entities and their associated relations from the project knowledge graph",
-        inputSchema: {
-          type: "object",
-          properties: {
-            projectId: {
-              type: "string",
-              description: "The project identifier",
-            },
-            entityNames: {
-              type: "array",
-              items: { type: "string" },
-              description: "An array of entity names to delete",
-            },
-          },
-          required: ["projectId", "entityNames"],
-        },
-      },
-      {
-        name: "delete_observations",
-        description:
-          "Delete specific observations from entities in the project knowledge graph",
-        inputSchema: {
-          type: "object",
-          properties: {
-            projectId: {
-              type: "string",
-              description: "The project identifier",
-            },
-            deletions: {
-              type: "array",
-              description: "An array of deletions to perform",
-              items: {
-                type: "object",
-                properties: {
-                  entityName: {
-                    type: "string",
-                    description:
-                      "The name of the entity containing the observations",
-                  },
-                  observations: {
-                    type: "array",
-                    items: { type: "string" },
-                    description: "An array of observations to delete",
-                  },
-                },
-                required: ["entityName", "observations"],
-              },
-            },
-          },
-          required: ["projectId", "deletions"],
-        },
-      },
-      {
-        name: "delete_relations",
-        description:
-          "Delete multiple relations from the project knowledge graph",
-        inputSchema: {
-          type: "object",
-          properties: {
-            projectId: {
-              type: "string",
-              description: "The project identifier",
-            },
-            relations: {
-              type: "array",
-              description: "An array of relations to delete",
-              items: {
-                type: "object",
-                properties: {
-                  from: {
-                    type: "string",
-                    description:
-                      "The name of the entity where the relation starts",
-                  },
-                  to: {
-                    type: "string",
-                    description:
-                      "The name of the entity where the relation ends",
-                  },
-                  relationType: {
-                    type: "string",
-                    description: "The type of the relation",
-                  },
-                },
-                required: ["from", "to", "relationType"],
-              },
-            },
-          },
-          required: ["projectId", "relations"],
-        },
-      },
-      {
-        name: "read_graph",
-        description: "Read the entire knowledge graph for a specific project",
-        inputSchema: {
-          type: "object",
-          properties: {
-            projectId: {
-              type: "string",
-              description: "The project identifier",
-            },
-          },
-          required: ["projectId"],
-        },
-      },
-      {
-        name: "search_nodes",
-        description:
-          "Search for nodes in a specific project's knowledge graph based on a query",
-        inputSchema: {
-          type: "object",
-          properties: {
-            projectId: {
-              type: "string",
-              description: "The project identifier",
-            },
-            query: {
-              type: "string",
-              description:
-                "The search query to match against entity names, types, and observation content",
-            },
-          },
-          required: ["projectId", "query"],
-        },
-      },
-      {
-        name: "search_all_projects",
-        description:
-          "Search for nodes across all projects' knowledge graphs based on a query",
-        inputSchema: {
-          type: "object",
-          properties: {
-            query: {
-              type: "string",
-              description:
-                "The search query to match against entity names, types, and observation content",
-            },
-          },
-          required: ["query"],
-        },
-      },
-      {
-        name: "open_nodes",
-        description:
-          "Open specific nodes in a project's knowledge graph by their names",
-        inputSchema: {
-          type: "object",
-          properties: {
-            projectId: {
-              type: "string",
-              description: "The project identifier",
-            },
-            names: {
-              type: "array",
-              items: { type: "string" },
-              description: "An array of entity names to retrieve",
-            },
-          },
-          required: ["projectId", "names"],
-        },
-      },
-      {
-        name: "copy_memory",
-        description:
-          "Copy memory entities and their relations from one project to another",
-        inputSchema: {
-          type: "object",
-          properties: {
-            sourceProjectId: {
-              type: "string",
-              description: "The source project identifier",
-            },
-            targetProjectId: {
-              type: "string",
-              description: "The target project identifier",
-            },
-            entityNames: {
-              type: "array",
-              items: { type: "string" },
-              description: "An array of entity names to copy",
-            },
-          },
-          required: ["sourceProjectId", "targetProjectId", "entityNames"],
-        },
-      },
-    ],
-  };
-});
+    },
+  ],
+}));
 
-server.setRequestHandler(CallToolRequestSchema, async (request) => {
-  const { name, arguments: args } = request.params;
-
-  if (!args) {
-    throw new Error(`No arguments provided for tool: ${name}`);
-  }
-
-  switch (name) {
-    case "list_projects":
-      return {
-        content: [
-          {
-            type: "text",
-            text: JSON.stringify(
-              await projectMemoryManager.listProjects(),
-              null,
-              2
-            ),
-          },
-        ],
-      };
-    case "create_entities":
-      return {
-        content: [
-          {
-            type: "text",
-            text: JSON.stringify(
-              await projectMemoryManager.createEntities(
-                args.projectId as string,
-                args.entities as Entity[]
-              ),
-              null,
-              2
-            ),
-          },
-        ],
-      };
-    case "save_project_observations":
-      // Add project-based observations (not knowledge graph)
-      await projectMemoryManager.saveProjectObservations(
-        args.projectId as string,
-        args.observations as ProjectObservation[]
-      );
-      return {
-        content: [{ type: "text", text: "Observations added successfully" }],
-      };
-    case "get_project_observations": {
-      // Retrieve project-based observations
-      const obs = await projectMemoryManager.loadProjectObservations(
-        args.projectId as string
-      );
-      return {
-        content: [{ type: "text", text: JSON.stringify(obs, null, 2) }],
-      };
+server.setRequestHandler(CallToolRequestSchema, async (req) => {
+  const a = (req.params.arguments ?? {}) as Record<string, unknown>;
+  try {
+    let text: string;
+    switch (req.params.name) {
+      case "remember":
+        text = await remember(a);
+        break;
+      case "recall":
+        text = await recall(a);
+        break;
+      case "stale":
+        text = stale(a);
+        break;
+      case "forget":
+        text = forget(a);
+        break;
+      default:
+        throw new Error(`Unknown tool: ${req.params.name}`);
     }
-    case "create_relations":
-      return {
-        content: [
-          {
-            type: "text",
-            text: JSON.stringify(
-              await projectMemoryManager.createRelations(
-                args.projectId as string,
-                args.relations as Relation[]
-              ),
-              null,
-              2
-            ),
-          },
-        ],
-      };
-    case "add_graph_observations":
-      return {
-        content: [
-          {
-            type: "text",
-            text: JSON.stringify(
-              await projectMemoryManager.addObservations(
-                args.projectId as string,
-                args.observations as {
-                  entityName: string;
-                  contents: string[];
-                }[]
-              ),
-              null,
-              2
-            ),
-          },
-        ],
-      };
-    case "delete_entities":
-      await projectMemoryManager.deleteEntities(
-        args.projectId as string,
-        args.entityNames as string[]
-      );
-      return {
-        content: [{ type: "text", text: "Entities deleted successfully" }],
-      };
-    case "delete_observations":
-      await projectMemoryManager.deleteObservations(
-        args.projectId as string,
-        args.deletions as { entityName: string; observations: string[] }[]
-      );
-      return {
-        content: [{ type: "text", text: "Observations deleted successfully" }],
-      };
-    case "delete_relations":
-      await projectMemoryManager.deleteRelations(
-        args.projectId as string,
-        args.relations as Relation[]
-      );
-      return {
-        content: [{ type: "text", text: "Relations deleted successfully" }],
-      };
-    case "read_graph":
-      return {
-        content: [
-          {
-            type: "text",
-            text: JSON.stringify(
-              await projectMemoryManager.readGraph(args.projectId as string),
-              null,
-              2
-            ),
-          },
-        ],
-      };
-    case "search_nodes":
-      return {
-        content: [
-          {
-            type: "text",
-            text: JSON.stringify(
-              await projectMemoryManager.searchNodes(
-                args.projectId as string,
-                args.query as string
-              ),
-              null,
-              2
-            ),
-          },
-        ],
-      };
-    case "search_all_projects":
-      return {
-        content: [
-          {
-            type: "text",
-            text: JSON.stringify(
-              await projectMemoryManager.searchAllProjects(
-                args.query as string
-              ),
-              null,
-              2
-            ),
-          },
-        ],
-      };
-    case "open_nodes":
-      return {
-        content: [
-          {
-            type: "text",
-            text: JSON.stringify(
-              await projectMemoryManager.openNodes(
-                args.projectId as string,
-                args.names as string[]
-              ),
-              null,
-              2
-            ),
-          },
-        ],
-      };
-    case "copy_memory":
-      await projectMemoryManager.copyMemory(
-        args.sourceProjectId as string,
-        args.targetProjectId as string,
-        args.entityNames as string[]
-      );
-      return {
-        content: [{ type: "text", text: "Memory copied successfully" }],
-      };
-    default:
-      throw new Error(`Unknown tool: ${name}`);
+    return { content: [{ type: "text", text }] };
+  } catch (e) {
+    return {
+      content: [{ type: "text", text: `Error: ${e instanceof Error ? e.message : e}` }],
+      isError: true,
+    };
   }
 });
 
-async function main() {
-  const transport = new StdioServerTransport();
-  await server.connect(transport);
-  console.error("Project Memory MCP Server running on stdio");
-}
-
-main().catch((error) => {
-  console.error("Fatal error in main():", error);
-  process.exit(1);
-});
+await server.connect(new StdioServerTransport());
+// Warm the model in the background (first run downloads ~65MB into MODEL_DIR).
+model().catch((e) => console.error("xgmem: failed to load embedding model:", e));
