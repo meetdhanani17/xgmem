@@ -2,7 +2,7 @@
 
 # xgmem
 
-Long-term memory for coding agents. Claude Code, Cursor and any other MCP client share one local store, so what one agent learns about a project, the next one recalls instead of re-reading the code.
+Long-term memory for coding agents. Claude Code, Codex, Cursor and any other MCP client share one local store, so what one agent learns about a project, the next one recalls instead of re-reading the code.
 
 - **Free-text memories.** No schemas; notes of any length.
 - **Hybrid search, small results.** Local embeddings (`bge-small-en-v1.5` via [fastembed](https://github.com/qdrant-labs/fastembed-js)) plus SQLite FTS5 keywords. Only the best matches come back in full, so recall stays cheap.
@@ -10,18 +10,24 @@ Long-term memory for coding agents. Claude Code, Cursor and any other MCP client
 - **Follows the repo.** Git projects are identified by their first commit, so memories survive moves, renames and re-clones.
 - **Local only.** One SQLite file, no API keys. Nothing leaves the machine.
 
-## Quick setup (Claude Code)
+## Quick setup (Claude Code, Codex, Cursor)
 
-Open Claude Code in your project and paste this. It installs the server, wires up `CLAUDE.md` and saves the first memories. It's safe to paste again, because steps that are already done get skipped.
+Open your agent (Claude Code, Codex or Cursor's agent) in the project and paste this. It installs the server, adds the memory rules and saves the first memories. It's safe to paste again, because steps that are already done get skipped.
 
 ```md
 Set up xgmem (long-term memory MCP server) for this project. Skip any step that's already done, and don't ask me questions unless a step fails.
 
 1. Check `node --version` is 22.13 or newer. If not, stop and tell me.
-2. If `claude mcp list` doesn't show xgmem, run: claude mcp add xgmem --scope user -- npx -y xgmem@latest
-3. Add the text between BEGIN and END to CLAUDE.md at the repo root (create the file if missing, don't add it twice).
+2. Add the xgmem MCP server for the tool you are running in, if it isn't there yet:
+   - Claude Code: claude mcp add xgmem --scope user -- npx -y xgmem@latest
+   - Codex: codex mcp add xgmem -- npx -y xgmem@latest
+   - Cursor: add "xgmem": { "command": "npx", "args": ["-y", "xgmem@latest"] } under "mcpServers" in ~/.cursor/mcp.json (merge, keep existing servers)
+3. Add the text between BEGIN and END to the rules file for your tool (create it if missing, don't add it twice):
+   - Claude Code: CLAUDE.md at the repo root
+   - Codex: AGENTS.md at the repo root, without the `@xgmem.md` line
+   - Cursor: .cursor/rules/xgmem.mdc, starting with the frontmatter `---` / `alwaysApply: true` / `---`, without the `@xgmem.md` line
 4. Add `xgmem.md` to .gitignore.
-5. If the xgmem tools (recall, remember) aren't available in this session yet, tell me to restart Claude Code and paste this prompt again, then stop.
+5. If the xgmem tools (recall, remember) aren't available in this session yet, tell me what to do (Claude Code or Codex: restart it; Cursor: enable xgmem in Settings → MCP) and to paste this prompt again, then stop.
 6. Otherwise, explore the repo and save 10-15 memories with `remember` (projectPath = repo root) covering architecture, main flows, config and gotchas. List the files each one describes in `files`.
 7. Finish with one line: what you set up and how many memories you saved.
 
@@ -49,13 +55,27 @@ END
 
 **2. Add the MCP server.**
 
-Claude Code:
+**Claude Code**
 
 ```sh
 claude mcp add xgmem --scope user -- npx -y xgmem@latest
 ```
 
-Cursor (`~/.cursor/mcp.json`) and other MCP clients:
+**Codex** (CLI, IDE extension and app share `~/.codex/config.toml`)
+
+```sh
+codex mcp add xgmem -- npx -y xgmem@latest
+```
+
+or add it to `~/.codex/config.toml` yourself:
+
+```toml
+[mcp_servers.xgmem]
+command = "npx"
+args = ["-y", "xgmem@latest"]
+```
+
+**Cursor** (`~/.cursor/mcp.json` for all projects, or `.cursor/mcp.json` for one)
 
 ```json
 {
@@ -65,9 +85,18 @@ Cursor (`~/.cursor/mcp.json`) and other MCP clients:
 }
 ```
 
-**3. Check it's connected.** In Claude Code run `/mcp`; `xgmem` should be listed as connected.
+**Other tools** (Windsurf, Cline, VS Code, Gemini CLI, ...): any MCP client works. Use the Cursor JSON or the Codex TOML above, whichever format your tool expects, in the config file its MCP docs name. The server is always `npx -y xgmem@latest` over stdio.
 
-**4. Add the memory rules.** Copy the text between `BEGIN` and `END` in the Quick setup prompt into your project's `CLAUDE.md` (Cursor: `.cursor/rules`, others: `AGENTS.md`). That text makes the agent recall first, read code only when memory falls short, and save what it learns.
+**3. Check it's connected.** Claude Code: `/mcp`. Codex: `codex mcp list`. Cursor: Settings → MCP, then enable `xgmem`. Other tools: their MCP or tools panel.
+
+**4. Add the memory rules.** Copy the text between `BEGIN` and `END` in the Quick setup prompt into your tool's rules file. That text makes the agent recall first, read code only when memory falls short, and save what it learns.
+
+| Tool | Rules file |
+|------|------------|
+| Claude Code | `CLAUDE.md` (keep the `@xgmem.md` line, which loads the index) |
+| Codex | `AGENTS.md` (drop the `@xgmem.md` line) |
+| Cursor | `.cursor/rules/xgmem.mdc` with `alwaysApply: true` frontmatter, or `AGENTS.md` (drop the `@xgmem.md` line) |
+| Other tools | Their rules or instructions file, or `AGENTS.md`, which many tools read (drop the `@xgmem.md` line) |
 
 **5. Ignore the index.** Add `xgmem.md` to `.gitignore`. It's created on the first `remember`, and its ids only make sense on your machine.
 
