@@ -133,7 +133,22 @@ npm install
 npm test   # builds, then runs an end-to-end check against the real server
 ```
 
+CI runs `npm test` on Ubuntu, macOS and Windows with Node 22.13 and 24.
+
+**Try a local build in your agent** by pointing the MCP config at it instead of `npx`:
+
+```sh
+npm run build
+claude mcp add xgmem --scope user -- node /absolute/path/to/xgmem/dist/index.js
+```
+
+Codex and Cursor use the same idea: `command` = `node`, `args` = the path to `dist/index.js`.
+
 Docker: `docker build -t xgmem . && docker run -i -v ~/.xgmem:/data xgmem`. The container can only write `xgmem.md` for mounted project paths, so `npx` fits per-project memory better.
+
+## Upgrading from 0.0.x
+
+1.0 replaces the 0.0.x knowledge-graph tools (`create_entities`, `read_graph`, `search_nodes`, ...) with the four tools above. Old memories aren't migrated. The 0.0.x JSON files in `MEMORY_DIR_PATH` are left untouched, so you can keep or delete them.
 
 ## License
 
