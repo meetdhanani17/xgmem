@@ -13,6 +13,10 @@ jobs:
         os: [ubuntu-latest, macos-latest, windows-latest]
         node: ["22.13.0", "24"] # oldest supported (built-in node:sqlite) and current
     runs-on: ${{ matrix.os }}
+    env:
+      # onnxruntime-node's installer fetches CUDA files on Linux x64 from a GitHub release
+      # that no longer exists (404). xgmem runs on CPU, so skip them.
+      ONNXRUNTIME_NODE_INSTALL_CUDA: skip
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4

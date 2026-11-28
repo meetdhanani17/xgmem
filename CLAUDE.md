@@ -2,6 +2,8 @@
 
 ## Memory (xgmem)
 
+If xgmem.md doesn't exist at the repo root yet, xgmem has no memories for this project. Before your first task, explore the repo and save 10-15 memories with `remember` (projectPath = repo root) covering architecture, main flows, config and gotchas, with `files` = the files each one describes. If the xgmem tools aren't available, skip this and tell me.
+
 Before reading code to answer a question or start a task:
 
 1. Look at the titles in xgmem.md, then call xgmem `recall` with a short query and `projectPath` set to this repo's root.

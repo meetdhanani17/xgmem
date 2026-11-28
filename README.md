@@ -10,22 +10,22 @@ Long-term memory for coding agents. Claude Code, Codex, Cursor and any other MCP
 
 ## Quick setup (Claude Code, Codex, Cursor)
 
-Open your agent (Claude Code, Codex or Cursor's agent) in the project and paste this. It installs the server, adds the memory rules and saves the first memories. It's safe to paste again, because steps that are already done get skipped.
+Open your agent (Claude Code, Codex or Cursor's agent) in the project and paste this. It installs the server, adds the memory rules and saves the first memories. You only need to paste it once: if your tool needs a restart to load the server, the next session saves the first memories by itself. It's also safe to paste again, because steps that are already done get skipped.
 
 ```md
 Set up xgmem (long-term memory MCP server) for this project. Skip any step that's already done, and don't ask me questions unless a step fails.
 
-1. Check `node --version` is 22.13 or newer. If not, stop and tell me.
+1. Run `ONNXRUNTIME_NODE_INSTALL_CUDA=skip npx -y xgmem@latest --check` (on native Windows, run `npx -y xgmem@latest --check`). It installs xgmem, finds Node 22.13+ even if the default Node is older, and downloads the embedding model (~65MB, so allow a few minutes). If `npx` isn't found, tell me to install Node.js 22 or newer and stop. If the output doesn't end with `xgmem ok`, show me the output and stop.
 2. Add the xgmem MCP server for the tool you are running in, if it isn't there yet:
-   - Claude Code: claude mcp add xgmem --scope user -- npx -y xgmem@latest
-   - Codex: codex mcp add xgmem -- npx -y xgmem@latest
-   - Cursor: add "xgmem": { "command": "npx", "args": ["-y", "xgmem@latest"] } under "mcpServers" in ~/.cursor/mcp.json (merge, keep existing servers)
-3. Add the text between BEGIN and END to the rules file for your tool (create it if missing, don't add it twice):
+   - Claude Code: claude mcp add xgmem --scope user -e ONNXRUNTIME_NODE_INSTALL_CUDA=skip -- npx -y xgmem@latest (on native Windows, end with `-- cmd /c npx -y xgmem@latest`). If `claude` isn't on PATH, which is the case when Claude Code runs only as an editor extension, use the `claude` binary inside the extension folder, e.g. ~/.vscode/extensions/anthropic.claude-code-*/resources/native-binary/claude (Cursor: ~/.cursor/extensions/...).
+   - Codex: codex mcp add xgmem --env ONNXRUNTIME_NODE_INSTALL_CUDA=skip -- npx -y xgmem@latest
+   - Cursor: add "xgmem": { "command": "npx", "args": ["-y", "xgmem@latest"], "env": { "ONNXRUNTIME_NODE_INSTALL_CUDA": "skip" } } under "mcpServers" in ~/.cursor/mcp.json (merge, keep existing servers)
+3. Add the text between BEGIN and END to the rules file for your tool (create it if missing; if an older xgmem section is there, replace it instead of adding a second one):
    - Claude Code: CLAUDE.md at the repo root
    - Codex: AGENTS.md at the repo root, without the `@xgmem.md` line
    - Cursor: .cursor/rules/xgmem.mdc, starting with the frontmatter `---` / `alwaysApply: true` / `---`, without the `@xgmem.md` line
 4. Add `xgmem.md` to .gitignore.
-5. If the xgmem tools (recall, remember) aren't available in this session yet, tell me what to do (Claude Code or Codex: restart it; Cursor: enable xgmem in Settings → MCP) and to paste this prompt again, then stop.
+5. If the xgmem tools (recall, remember) aren't available in this session yet, which is normal right after step 2, tell me to restart (Claude Code: quit and reopen it, or the editor it runs in; Codex: restart it; Cursor: enable xgmem in Settings → MCP). Tell me there's no need to paste this prompt again, because the rules from step 3 make the next session save the first memories by itself. Then stop.
 6. Otherwise, explore the repo and save 10-15 memories with `remember` (projectPath = repo root) covering architecture, main flows, config and gotchas. List the files each one describes in `files`.
 7. Finish with one line: what you set up and how many memories you saved.
 
@@ -33,6 +33,8 @@ BEGIN
 @xgmem.md
 
 ## Memory (xgmem)
+
+If xgmem.md doesn't exist at the repo root yet, xgmem has no memories for this project. Before your first task, explore the repo and save 10-15 memories with `remember` (projectPath = repo root) covering architecture, main flows, config and gotchas, with `files` = the files each one describes. If the xgmem tools aren't available, skip this and tell me.
 
 Before reading code to answer a question or start a task:
 
@@ -51,20 +53,24 @@ END
 
 ## Manual setup
 
-**1. Install Node.js 22.13+.** The first run downloads the embedding model (~65MB) into `~/.xgmem/models`.
+**1. Install Node.js 22.13+.** It doesn't have to be your default Node: if `npx` starts xgmem with an older one, xgmem looks for a newer install (nvm, fnm, volta, asdf, mise, n, Homebrew, nvm-windows) and uses that. Then run `npx -y xgmem@latest --check` once. It downloads the embedding model (~65MB) into `~/.xgmem/models`, so the first `remember` doesn't wait on it, and prints `xgmem ok`.
+
+On Linux x64, set `ONNXRUNTIME_NODE_INSTALL_CUDA=skip` wherever xgmem is installed (the `--check` command and the MCP configs below). Without it, the installer of `onnxruntime-node` tries to download GPU files from a GitHub release that no longer exists, and the install fails with `Failed to download the binaries: 404`. xgmem runs on the CPU, so it doesn't need them. The configs below set it on every platform, where it's harmless.
 
 **2. Add the MCP server.**
 
 **Claude Code**
 
 ```sh
-claude mcp add xgmem --scope user -- npx -y xgmem@latest
+claude mcp add xgmem --scope user -e ONNXRUNTIME_NODE_INSTALL_CUDA=skip -- npx -y xgmem@latest
 ```
+
+On native Windows, end it with `-- cmd /c npx -y xgmem@latest`.
 
 **Codex** (CLI, IDE extension and app share `~/.codex/config.toml`)
 
 ```sh
-codex mcp add xgmem -- npx -y xgmem@latest
+codex mcp add xgmem --env ONNXRUNTIME_NODE_INSTALL_CUDA=skip -- npx -y xgmem@latest
 ```
 
 or add it to `~/.codex/config.toml` yourself:
@@ -73,6 +79,7 @@ or add it to `~/.codex/config.toml` yourself:
 [mcp_servers.xgmem]
 command = "npx"
 args = ["-y", "xgmem@latest"]
+env = { ONNXRUNTIME_NODE_INSTALL_CUDA = "skip" }
 ```
 
 **Cursor** (`~/.cursor/mcp.json` for all projects, or `.cursor/mcp.json` for one)
@@ -80,12 +87,16 @@ args = ["-y", "xgmem@latest"]
 ```json
 {
   "mcpServers": {
-    "xgmem": { "command": "npx", "args": ["-y", "xgmem@latest"] }
+    "xgmem": {
+      "command": "npx",
+      "args": ["-y", "xgmem@latest"],
+      "env": { "ONNXRUNTIME_NODE_INSTALL_CUDA": "skip" }
+    }
   }
 }
 ```
 
-**Other tools** (Windsurf, Cline, VS Code, Gemini CLI, ...): any MCP client works. Use the Cursor JSON or the Codex TOML above, whichever format your tool expects, in the config file its MCP docs name. The server is always `npx -y xgmem@latest` over stdio.
+**Other tools** (Windsurf, Cline, VS Code, Gemini CLI, ...): any MCP client works. Use the Cursor JSON or the Codex TOML above, whichever format your tool expects, in the config file its MCP docs name. The server is always `npx -y xgmem@latest` over stdio, with `ONNXRUNTIME_NODE_INSTALL_CUDA=skip` in its environment.
 
 **3. Check it's connected.** Claude Code: `/mcp`. Codex: `codex mcp list`. Cursor: Settings → MCP, then enable `xgmem`. Other tools: their MCP or tools panel.
 
@@ -100,7 +111,7 @@ args = ["-y", "xgmem@latest"]
 
 **5. Ignore the index.** Add `xgmem.md` to `.gitignore`. It's created on the first `remember`, and its ids only make sense on your machine.
 
-**6. Save the first memories.** Ask once: _"Explore this repo and save 10–15 xgmem memories covering architecture, main flows, config and gotchas."_ Later sessions recall instead of re-exploring.
+**6. Save the first memories.** The rules do this on the first session where `xgmem.md` is missing. To do it right away, ask: _"Explore this repo and save 10–15 xgmem memories covering architecture, main flows, config and gotchas."_ Later sessions recall instead of re-exploring.
 
 ## Tools
 
@@ -129,7 +140,7 @@ node -e "const {DatabaseSync}=require('node:sqlite');const db=new DatabaseSync(r
 ## Development
 
 ```sh
-npm install
+ONNXRUNTIME_NODE_INSTALL_CUDA=skip npm install   # the env var matters on Linux x64 (see Manual setup)
 npm test   # builds, then runs an end-to-end check against the real server
 ```
 
