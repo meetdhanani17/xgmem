@@ -1,0 +1,32 @@
+name: Publish to npm
+
+# Runs when you push a version tag, e.g. `npm version patch && git push --follow-tags`.
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+  id-token: write # lets npm verify this workflow (trusted publishing) and attach provenance
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24" # ships npm 11, which trusted publishing needs
+          registry-url: "https://registry.npmjs.org"
+          cache: npm
+      - name: Check tag matches package.json version
+        run: |
+          v="$(node -p "require('./package.json').version")"
+          [ "v$v" = "$GITHUB_REF_NAME" ] || { echo "Tag $GITHUB_REF_NAME does not match package.json version $v"; exit 1; }
+      - uses: actions/cache@v4
+        with:
+          path: ~/.xgmem/models
+          key: xgmem-model-bge-small-en-v1.5
+      - run: npm ci
+      # prepublishOnly runs the tests before upload
+      - run: npm publish

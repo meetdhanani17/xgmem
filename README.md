@@ -1,5 +1,3 @@
-[![MseeP.ai Security Assessment Badge](https://mseep.net/pr/meetdhanani17-xgmem-badge.png)](https://mseep.ai/app/meetdhanani17-xgmem)
-
 # xgmem
 
 Long-term memory for coding agents. Claude Code, Codex, Cursor and any other MCP client share one local store, so what one agent learns about a project, the next one recalls instead of re-reading the code.
@@ -37,11 +35,13 @@ BEGIN
 ## Memory (xgmem)
 
 Before reading code to answer a question or start a task:
+
 1. Look at the titles in xgmem.md, then call xgmem `recall` with a short query and `projectPath` set to this repo's root.
 2. If the results answer it, use them and don't re-read those files. Weaker matches come back as one-liners; call `recall` with their `ids` only if you need them. If a result is marked STALE, re-read only the files it lists.
 3. If nothing relevant comes back, or it's not enough, explore the code as usual.
 
 After learning something non-obvious (architecture, data flow, decisions and why, gotchas, where things live, conventions):
+
 - Call `remember` with a short title, specific facts (file paths, function names, values) and `files` = the files it describes. Same title replaces the old memory.
 - Skip anything obvious from a single file, and never store secrets.
 
@@ -91,25 +91,25 @@ args = ["-y", "xgmem@latest"]
 
 **4. Add the memory rules.** Copy the text between `BEGIN` and `END` in the Quick setup prompt into your tool's rules file. That text makes the agent recall first, read code only when memory falls short, and save what it learns.
 
-| Tool | Rules file |
-|------|------------|
-| Claude Code | `CLAUDE.md` (keep the `@xgmem.md` line, which loads the index) |
-| Codex | `AGENTS.md` (drop the `@xgmem.md` line) |
-| Cursor | `.cursor/rules/xgmem.mdc` with `alwaysApply: true` frontmatter, or `AGENTS.md` (drop the `@xgmem.md` line) |
-| Other tools | Their rules or instructions file, or `AGENTS.md`, which many tools read (drop the `@xgmem.md` line) |
+| Tool        | Rules file                                                                                                 |
+| ----------- | ---------------------------------------------------------------------------------------------------------- |
+| Claude Code | `CLAUDE.md` (keep the `@xgmem.md` line, which loads the index)                                             |
+| Codex       | `AGENTS.md` (drop the `@xgmem.md` line)                                                                    |
+| Cursor      | `.cursor/rules/xgmem.mdc` with `alwaysApply: true` frontmatter, or `AGENTS.md` (drop the `@xgmem.md` line) |
+| Other tools | Their rules or instructions file, or `AGENTS.md`, which many tools read (drop the `@xgmem.md` line)        |
 
 **5. Ignore the index.** Add `xgmem.md` to `.gitignore`. It's created on the first `remember`, and its ids only make sense on your machine.
 
-**6. Save the first memories.** Ask once: *"Explore this repo and save 10–15 xgmem memories covering architecture, main flows, config and gotchas."* Later sessions recall instead of re-exploring.
+**6. Save the first memories.** Ask once: _"Explore this repo and save 10–15 xgmem memories covering architecture, main flows, config and gotchas."_ Later sessions recall instead of re-exploring.
 
 ## Tools
 
-| Tool | Arguments | What it does |
-|------|-----------|--------------|
-| `remember` | `title`, `content`, `projectPath?`, `tags?`, `files?` | Saves a memory; same title in the same project replaces it. No `projectPath` = global. |
-| `recall` | `query`, `projectPath?`, `limit?` (default 5), or `ids` | Hybrid search over that project plus global memories (no `projectPath` = everything). The best matches come back in full, weaker ones as one-liners. `ids` returns specific memories in full. |
-| `stale` | `projectPath` | Lists memories whose `files` changed since they were saved. |
-| `forget` | `id` | Deletes a memory (ids are in `xgmem.md` and `recall` results). |
+| Tool       | Arguments                                               | What it does                                                                                                                                                                                  |
+| ---------- | ------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `remember` | `title`, `content`, `projectPath?`, `tags?`, `files?`   | Saves a memory; same title in the same project replaces it. No `projectPath` = global.                                                                                                        |
+| `recall`   | `query`, `projectPath?`, `limit?` (default 5), or `ids` | Hybrid search over that project plus global memories (no `projectPath` = everything). The best matches come back in full, weaker ones as one-liners. `ids` returns specific memories in full. |
+| `stale`    | `projectPath`                                           | Lists memories whose `files` changed since they were saved.                                                                                                                                   |
+| `forget`   | `id`                                                    | Deletes a memory (ids are in `xgmem.md` and `recall` results).                                                                                                                                |
 
 **How projects are matched:** `projectPath` can be any folder inside the project (the git root is used). Git repos are keyed by their first commit; folders outside git by path. Recalling from a folder outside any repo (e.g. a parent of several repos) also searches the projects below it.
 
@@ -121,10 +121,10 @@ Everything is in one SQLite file, `~/.xgmem/xgmem.db` (table `memories`). Browse
 node -e "const {DatabaseSync}=require('node:sqlite');const db=new DatabaseSync(require('os').homedir()+'/.xgmem/xgmem.db',{readOnly:true});for(const m of db.prepare('SELECT id,root,title,content FROM memories').all())console.log('#'+m.id,m.title,'('+(m.root||'global')+')\n'+m.content+'\n')"
 ```
 
-| Variable | Default | Purpose |
-|----------|---------|---------|
-| `XGMEM_HOME` | `~/.xgmem` | Database and global `xgmem.md` |
-| `XGMEM_MODEL_DIR` | `~/.xgmem/models` | Embedding model cache |
+| Variable          | Default           | Purpose                        |
+| ----------------- | ----------------- | ------------------------------ |
+| `XGMEM_HOME`      | `~/.xgmem`        | Database and global `xgmem.md` |
+| `XGMEM_MODEL_DIR` | `~/.xgmem/models` | Embedding model cache          |
 
 ## Development
 
