@@ -1,11 +1,27 @@
 {
   "name": "xgmem",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "MCP memory server for coding agents: free-text memories with local vector + keyword search, shared across Claude Code, Cursor and other MCP clients",
+  "keywords": [
+    "mcp",
+    "mcp-server",
+    "model-context-protocol",
+    "memory",
+    "claude",
+    "claude-code",
+    "cursor",
+    "codex",
+    "ai-agents",
+    "vector-search"
+  ],
   "license": "MIT",
   "author": "Meet Dhanani <meetdhanani@gmail.com>",
   "homepage": "https://github.com/meetdhanani17/xgmem",
   "bugs": "https://github.com/meetdhanani17/xgmem/issues",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/meetdhanani17/xgmem.git"
+  },
   "type": "module",
   "bin": {
     "xgmem": "dist/index.js"
@@ -13,11 +29,15 @@
   "files": [
     "dist"
   ],
+  "publishConfig": {
+    "access": "public"
+  },
   "scripts": {
     "build": "tsc && shx chmod +x dist/*.js",
     "prepare": "npm run build",
     "watch": "tsc --watch",
-    "test": "npm run build && node test.mjs"
+    "test": "npm run build && node test.mjs",
+    "prepublishOnly": "npm test"
   },
   "dependencies": {
     "@huggingface/tokenizers": "^0.2.0",
