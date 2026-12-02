@@ -5,7 +5,7 @@
 Long-term memory for coding agents. Claude Code, Codex, Cursor and any other MCP client share one local store, so what one agent learns about a project, the next one recalls instead of re-reading the code.
 
 - **Free-text memories.** No schemas; notes of any length.
-- **Hybrid search, small results.** Local embeddings (`bge-small-en-v1.5` via [fastembed](https://github.com/qdrant-labs/fastembed-js)) plus SQLite FTS5 keywords. Only the best matches come back in full, so recall stays cheap.
+- **Hybrid search, small results.** Local embeddings (`bge-small-en-v1.5` on [ONNX Runtime](https://onnxruntime.ai/)) plus SQLite FTS5 keywords. Only the best matches come back in full, so recall stays cheap.
 - **Stays in sync.** Memories fingerprint the files they describe; `stale` and `recall` flag the ones whose code changed.
 - **Follows the repo.** Git projects are identified by their first commit, so memories survive moves, renames and re-clones.
 - **Local only.** One SQLite file, no API keys. Nothing leaves the machine.
@@ -17,7 +17,7 @@ Open your agent (Claude Code, Codex or Cursor's agent) in the project and paste 
 ```md
 Set up xgmem (long-term memory MCP server) for this project. Skip any step that's already done, and don't ask me questions unless a step fails.
 
-1. Check `node --version` is 22.13 or newer. If not, stop and tell me.
+1. Check `node --version` is 18 or newer. If not, stop and tell me.
 2. Add the xgmem MCP server for the tool you are running in, if it isn't there yet:
    - Claude Code: claude mcp add xgmem --scope user -- npx -y xgmem@latest
    - Codex: codex mcp add xgmem -- npx -y xgmem@latest
@@ -51,7 +51,7 @@ END
 
 ## Manual setup
 
-**1. Install Node.js 22.13+.** The first run downloads the embedding model (~65MB) into `~/.xgmem/models`.
+**1. Install Node.js 18+.** The first run downloads the embedding model (~65MB) into `~/.xgmem/models`.
 
 **2. Add the MCP server.**
 
@@ -115,7 +115,7 @@ args = ["-y", "xgmem@latest"]
 
 ## Where memories live
 
-Everything is in one SQLite file, `~/.xgmem/xgmem.db` (table `memories`). Browse it with [DB Browser for SQLite](https://sqlitebrowser.org/), or print it:
+Everything is in one SQLite file, `~/.xgmem/xgmem.db` (table `memories`). Browse it with [DB Browser for SQLite](https://sqlitebrowser.org/), or print it (Node 22.13+):
 
 ```sh
 node -e "const {DatabaseSync}=require('node:sqlite');const db=new DatabaseSync(require('os').homedir()+'/.xgmem/xgmem.db',{readOnly:true});for(const m of db.prepare('SELECT id,root,title,content FROM memories').all())console.log('#'+m.id,m.title,'('+(m.root||'global')+')\n'+m.content+'\n')"
@@ -133,7 +133,7 @@ npm install
 npm test   # builds, then runs an end-to-end check against the real server
 ```
 
-CI runs `npm test` on Ubuntu, macOS and Windows with Node 22.13 and 24.
+CI runs `npm test` on Ubuntu, macOS and Windows with Node 18, 20, 22.13, 24 and the latest release.
 
 **Try a local build in your agent** by pointing the MCP config at it instead of `npx`:
 

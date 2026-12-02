@@ -7,7 +7,9 @@ import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { DatabaseSync } from "node:sqlite";
+const Database = Number(process.versions.node.split(".")[0]) >= 24
+  ? (await import("node:sqlite")).DatabaseSync
+  : (await import("better-sqlite3-v11")).default;
 
 const home = fs.mkdtempSync(path.join(os.tmpdir(), "xgmem-home-"));
 const proj = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), "xgmem-proj-")));
@@ -21,7 +23,7 @@ git("init", "-q");
 git("commit", "-q", "--allow-empty", "-m", "init");
 
 // Old database (no `root` column, project keyed by path) with one memory, to check it gets adopted.
-const old = new DatabaseSync(path.join(home, "xgmem.db"));
+const old = new Database(path.join(home, "xgmem.db"));
 old.exec(`CREATE TABLE memories (id INTEGER PRIMARY KEY, project TEXT NOT NULL, title TEXT NOT NULL,
   content TEXT NOT NULL, tags TEXT NOT NULL DEFAULT '', files TEXT NOT NULL DEFAULT '{}',
   updated_at TEXT NOT NULL, UNIQUE (project, title));
