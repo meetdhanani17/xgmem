@@ -90,6 +90,16 @@ await call("remember", {
 });
 assert.match(await call("recall", { projectPath: proj, query: "which file runs periodic tasks", limit: 1 }), /Misc notes/);
 
+// Token-dense text (~0.9 tokens/char): 1200 chars overflow 512 tokens. With fixed 1200-char chunks
+// every 1000 chars, chars ~550-1000 were truncated away from every vector; the fact sits there.
+const rows = Array.from({ length: 120 }, (_, i) => `{"id":${i},"ok":!0,"v":[${i % 7},${i % 3}]}`).join(",");
+await call("remember", {
+  projectPath: proj,
+  title: "Upload pipeline",
+  content: rows.slice(0, 700) + " Uploaded avatars are resized to 256px by the image worker. " + rows.slice(700),
+});
+assert.match(await call("recall", { projectPath: proj, query: "where do profile pictures get shrunk", limit: 1 }), /Upload pipeline/);
+
 // Staleness: code edited after the memory was saved is flagged; re-saving clears it.
 const pool = (n) => fs.writeFileSync(path.join(proj, "db.ts"), `export const pool = ${n};\n`);
 pool(10);

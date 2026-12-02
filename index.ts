@@ -22,9 +22,11 @@ const HOME = process.env.XGMEM_HOME ?? path.join(os.homedir(), ".xgmem");
 const MODEL_DIR =
   process.env.XGMEM_MODEL_DIR ?? path.join(os.homedir(), ".xgmem", "models");
 const GLOBAL = "global";
-// bge-small truncates at 512 tokens, so long text is embedded in overlapping chunks.
+// bge-small truncates at 512 tokens, so long text is embedded in overlapping chunks: up to
+// CHUNK_CHARS each, fewer for token-dense text (see chunk()).
 const CHUNK_CHARS = 1200;
 const CHUNK_OVERLAP = 200;
+const MIN_CHUNK_CHARS = 100;
 const RRF_K = 60;
 
 // Node 24+: built-in node:sqlite. Node 18-23: better-sqlite3 v11 (prebuilt binaries for exactly
@@ -161,17 +163,28 @@ const toBlob = (v: Float32Array) =>
 // Copy first: blobs come back as Buffers, which may be views into a shared pool.
 const fromBlob = (b: Uint8Array) => new Float32Array(new Uint8Array(b).buffer);
 
-function chunk(text: string): string[] {
+/** Overlapping slices of `text` that each fit the model's window after `prefix`. Prose fits in
+ * CHUNK_CHARS; token-dense text (minified code, JSON) is shrunk until it fits, so embed() never
+ * truncates a chunk and no text falls between one chunk's cut-off and the next chunk's start. */
+async function chunk(prefix: string, text: string): Promise<string[]> {
+  const { tokenizer } = await model();
+  const tokens = (s: string): number => tokenizer.encode(prefix + s).ids.length; // with [CLS]/[SEP]
   const out: string[] = [];
-  for (let i = 0; i < text.length; i += CHUNK_CHARS - CHUNK_OVERLAP) {
-    out.push(text.slice(i, i + CHUNK_CHARS));
-    if (i + CHUNK_CHARS >= text.length) break;
+  for (let i = 0; i < text.length; ) {
+    let len = Math.min(CHUNK_CHARS, text.length - i);
+    // ponytail: below MIN_CHUNK_CHARS (only with a huge title) accept truncation rather than loop.
+    for (let n; len > MIN_CHUNK_CHARS && (n = tokens(text.slice(i, i + len))) > MAX_TOKENS; )
+      len = Math.max(MIN_CHUNK_CHARS, Math.floor(((len * MAX_TOKENS) / n) * 0.95));
+    out.push(text.slice(i, i + len));
+    if (i + len >= text.length) break;
+    i += len - Math.floor((len * CHUNK_OVERLAP) / CHUNK_CHARS); // overlap scales with the chunk
   }
   return out;
 }
 
 async function embedPassages(title: string, content: string) {
-  const texts = chunk(content).map((c) => `passage: ${title}\n${c}`);
+  const prefix = `passage: ${title}\n`;
+  const texts = (await chunk(prefix, content)).map((c) => prefix + c);
   const vecs: Float32Array[] = [];
   for (let i = 0; i < texts.length; i += 16) vecs.push(...(await embed(texts.slice(i, i + 16))).map(normalize));
   return vecs;
