@@ -11,7 +11,7 @@ jobs:
       fail-fast: false
       matrix:
         os: [ubuntu-latest, macos-latest, windows-latest]
-        node: ["22.16.0", "24"] # oldest supported (node:sqlite with FTS5) and current
+        node: ["18", "20", "22.13.0", "24", "node"] # better-sqlite3 v11 on 18-23, built-in node:sqlite on 24+; "node" = latest release
     runs-on: ${{ matrix.os }}
     env:
       # onnxruntime-node's installer fetches CUDA files on Linux x64 from a GitHub release

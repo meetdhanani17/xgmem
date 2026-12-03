@@ -7,7 +7,9 @@ import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { DatabaseSync } from "node:sqlite";
+const Database = Number(process.versions.node.split(".")[0]) >= 24
+  ? (await import("node:sqlite")).DatabaseSync
+  : (await import("better-sqlite3-v11")).default;
 
 const home = fs.mkdtempSync(path.join(os.tmpdir(), "xgmem-home-"));
 const proj = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), "xgmem-proj-")));
@@ -21,7 +23,7 @@ git("init", "-q");
 git("commit", "-q", "--allow-empty", "-m", "init");
 
 // Old database (no `root` column, project keyed by path) with one memory, to check it gets adopted.
-const old = new DatabaseSync(path.join(home, "xgmem.db"));
+const old = new Database(path.join(home, "xgmem.db"));
 old.exec(`CREATE TABLE memories (id INTEGER PRIMARY KEY, project TEXT NOT NULL, title TEXT NOT NULL,
   content TEXT NOT NULL, tags TEXT NOT NULL DEFAULT '', files TEXT NOT NULL DEFAULT '{}',
   updated_at TEXT NOT NULL, UNIQUE (project, title));
@@ -87,6 +89,16 @@ await call("remember", {
   content: "The office plant needs water on Mondays. ".repeat(150) + "Nightly background jobs are scheduled from jobs/cron.ts.",
 });
 assert.match(await call("recall", { projectPath: proj, query: "which file runs periodic tasks", limit: 1 }), /Misc notes/);
+
+// Token-dense text (~0.9 tokens/char): 1200 chars overflow 512 tokens. With fixed 1200-char chunks
+// every 1000 chars, chars ~550-1000 were truncated away from every vector; the fact sits there.
+const rows = Array.from({ length: 120 }, (_, i) => `{"id":${i},"ok":!0,"v":[${i % 7},${i % 3}]}`).join(",");
+await call("remember", {
+  projectPath: proj,
+  title: "Upload pipeline",
+  content: rows.slice(0, 700) + " Uploaded avatars are resized to 256px by the image worker. " + rows.slice(700),
+});
+assert.match(await call("recall", { projectPath: proj, query: "where do profile pictures get shrunk", limit: 1 }), /Upload pipeline/);
 
 // Staleness: code edited after the memory was saved is flagged; re-saving clears it.
 const pool = (n) => fs.writeFileSync(path.join(proj, "db.ts"), `export const pool = ${n};\n`);

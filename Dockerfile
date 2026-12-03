@@ -2,7 +2,7 @@
 # Debian slim, not Alpine: onnxruntime-node ships glibc binaries only.
 FROM node:22-slim AS builder
 WORKDIR /app
-COPY package*.json tsconfig.json index.ts cli.ts ./
+COPY package*.json tsconfig.json index.ts ./
 # npm ci runs `prepare`, which builds dist/. Skip onnxruntime's CUDA download (CPU only; its URL 404s).
 RUN ONNXRUNTIME_NODE_INSTALL_CUDA=skip npm ci && npm prune --omit=dev
 

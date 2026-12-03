@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // xgmem: long-term memory shared across coding agents (Claude Code, Cursor, ...).
-// Agents store free-text memories; recall is hybrid search (fastembed ONNX vectors + SQLite FTS5 keywords).
+// Agents store free-text memories; recall is hybrid search (bge-small ONNX vectors + SQLite FTS5 keywords).
 // Each project gets a generated xgmem.md index at its root so agents see what exists without a tool call.
 
 import { Server } from "@modelcontextprotocol/sdk/server/index.js";
@@ -9,25 +9,39 @@ import {
   CallToolRequestSchema,
   ListToolsRequestSchema,
 } from "@modelcontextprotocol/sdk/types.js";
-import { EmbeddingModel, FlagEmbedding } from "fastembed";
+import { Tokenizer } from "@huggingface/tokenizers";
+import * as ort from "onnxruntime-node";
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { DatabaseSync } from "node:sqlite";
+import type BetterSqlite3 from "better-sqlite3";
 
 const HOME = process.env.XGMEM_HOME ?? path.join(os.homedir(), ".xgmem");
 const MODEL_DIR =
   process.env.XGMEM_MODEL_DIR ?? path.join(os.homedir(), ".xgmem", "models");
 const GLOBAL = "global";
-// bge-small truncates at 512 tokens, so long text is embedded in overlapping chunks.
+// bge-small truncates at 512 tokens, so long text is embedded in overlapping chunks: up to
+// CHUNK_CHARS each, fewer for token-dense text (see chunk()).
 const CHUNK_CHARS = 1200;
 const CHUNK_OVERLAP = 200;
+const MIN_CHUNK_CHARS = 100;
 const RRF_K = 60;
 
+// Node 24+: built-in node:sqlite. Node 18-23: better-sqlite3 v11 (prebuilt binaries for exactly
+// those versions; an optional dep, so npm skips it on 24+ where it can't install). Both bundle
+// SQLite with FTS5, and the calls used here (exec/prepare/run/get/all/close) behave the same.
+// ponytail: drop better-sqlite3-v11 and this switch when Node < 24 support goes.
+const nodeMajor = Number(process.versions.node.split(".")[0]);
+const Database = (
+  nodeMajor >= 24
+    ? (await import("node:sqlite")).DatabaseSync
+    : (await import("better-sqlite3-v11" as string)).default
+) as typeof BetterSqlite3;
+
 fs.mkdirSync(HOME, { recursive: true });
-const db = new DatabaseSync(path.join(HOME, "xgmem.db"));
+const db = new Database(path.join(HOME, "xgmem.db"));
 // WAL + busy_timeout: several clients (one server process each) can share the file.
 db.exec(`
   PRAGMA journal_mode = WAL;
@@ -73,16 +87,72 @@ interface Memory {
 
 // ---------- embeddings ----------
 
-let modelPromise: Promise<FlagEmbedding> | undefined;
+// bge-small-en-v1.5, quantized ONNX. Same files, cache folder, prefixes and CLS pooling that
+// fastembed used before, so vectors already stored stay comparable and the model isn't re-downloaded.
+const MODEL_REPO = "Qdrant/bge-small-en-v1.5-onnx-Q";
+const MAX_TOKENS = 512;
+
+async function download(dir: string, file: string) {
+  const dest = path.join(dir, file);
+  if (fs.existsSync(dest)) return;
+  const url = `${process.env.HF_ENDPOINT ?? "https://huggingface.co"}/${MODEL_REPO}/resolve/main/${file}`;
+  const res = await fetch(url);
+  if (!res.ok) throw new Error(`Failed to download ${url}: ${res.status} ${res.statusText}`);
+  fs.mkdirSync(dir, { recursive: true });
+  // ponytail: buffers the file (~65MB) in memory; stream it if a bigger model is ever used.
+  fs.writeFileSync(`${dest}.part`, Buffer.from(await res.arrayBuffer()));
+  fs.renameSync(`${dest}.part`, dest); // a cut-off download is never mistaken for a complete one
+}
+
+async function loadModel() {
+  const dir = path.join(MODEL_DIR, MODEL_REPO.replace("/", "_"));
+  for (const f of ["model_optimized.onnx", "tokenizer.json", "tokenizer_config.json"]) await download(dir, f);
+  const json = (f: string) => JSON.parse(fs.readFileSync(path.join(dir, f), "utf8"));
+  return {
+    tokenizer: new Tokenizer(json("tokenizer.json"), json("tokenizer_config.json")),
+    session: await ort.InferenceSession.create(path.join(dir, "model_optimized.onnx"), {
+      graphOptimizationLevel: "all",
+    }),
+  };
+}
+
+let modelPromise: ReturnType<typeof loadModel> | undefined;
 const model = () =>
-  (modelPromise ??= FlagEmbedding.init({
-    model: EmbeddingModel.BGESmallENV15,
-    cacheDir: MODEL_DIR,
-    showDownloadProgress: false, // progress output must never reach stdout (MCP channel)
-  }).catch((e) => {
+  (modelPromise ??= loadModel().catch((e) => {
     modelPromise = undefined; // retry on next call
     throw e;
   }));
+
+/** Raw CLS vectors. Each batch is padded only to its longest input: fastembed padded everything to
+ * 512, which made a short query ~16x slower, and vectors match the old ones at cosine 1.0000. */
+async function embed(texts: string[]): Promise<number[][]> {
+  const { tokenizer, session } = await model();
+  const toks = texts.map((t) => {
+    const tok: number[] = tokenizer.encode(t).ids; // the package's exports map hides its types from NodeNext
+    // Truncate the way the Rust tokenizer does: keep the trailing [SEP].
+    return tok.length > MAX_TOKENS ? [...tok.slice(0, MAX_TOKENS - 1), tok[tok.length - 1]] : tok;
+  });
+  const n = texts.length;
+  const len = Math.max(...toks.map((t) => t.length));
+  const ids = new BigInt64Array(n * len); // [PAD] is id 0
+  const mask = new BigInt64Array(n * len);
+  toks.forEach((tok, i) =>
+    tok.forEach((id, j) => {
+      ids[i * len + j] = BigInt(id);
+      mask[i * len + j] = 1n;
+    })
+  );
+  const dims = [n, len];
+  const out = await session.run({
+    input_ids: new ort.Tensor("int64", ids, dims),
+    attention_mask: new ort.Tensor("int64", mask, dims),
+    token_type_ids: new ort.Tensor("int64", new BigInt64Array(n * len), dims),
+  });
+  const h = out.last_hidden_state;
+  const [, seq, hidden] = h.dims;
+  const data = h.data as Float32Array;
+  return texts.map((_, i) => Array.from(data.subarray(i * seq * hidden, i * seq * hidden + hidden)));
+}
 
 const normalize = (v: number[]) => {
   const n = Math.hypot(...v) || 1;
@@ -90,23 +160,33 @@ const normalize = (v: number[]) => {
 };
 const toBlob = (v: Float32Array) =>
   new Uint8Array(v.buffer, v.byteOffset, v.byteLength);
-const fromBlob = (b: Uint8Array) => new Float32Array(b.slice().buffer);
+// Copy first: blobs come back as Buffers, which may be views into a shared pool.
+const fromBlob = (b: Uint8Array) => new Float32Array(new Uint8Array(b).buffer);
 
-function chunk(text: string): string[] {
+/** Overlapping slices of `text` that each fit the model's window after `prefix`. Prose fits in
+ * CHUNK_CHARS; token-dense text (minified code, JSON) is shrunk until it fits, so embed() never
+ * truncates a chunk and no text falls between one chunk's cut-off and the next chunk's start. */
+async function chunk(prefix: string, text: string): Promise<string[]> {
+  const { tokenizer } = await model();
+  const tokens = (s: string): number => tokenizer.encode(prefix + s).ids.length; // with [CLS]/[SEP]
   const out: string[] = [];
-  for (let i = 0; i < text.length; i += CHUNK_CHARS - CHUNK_OVERLAP) {
-    out.push(text.slice(i, i + CHUNK_CHARS));
-    if (i + CHUNK_CHARS >= text.length) break;
+  for (let i = 0; i < text.length; ) {
+    let len = Math.min(CHUNK_CHARS, text.length - i);
+    // ponytail: below MIN_CHUNK_CHARS (only with a huge title) accept truncation rather than loop.
+    for (let n; len > MIN_CHUNK_CHARS && (n = tokens(text.slice(i, i + len))) > MAX_TOKENS; )
+      len = Math.max(MIN_CHUNK_CHARS, Math.floor(((len * MAX_TOKENS) / n) * 0.95));
+    out.push(text.slice(i, i + len));
+    if (i + len >= text.length) break;
+    i += len - Math.floor((len * CHUNK_OVERLAP) / CHUNK_CHARS); // overlap scales with the chunk
   }
   return out;
 }
 
 async function embedPassages(title: string, content: string) {
-  const m = await model();
+  const prefix = `passage: ${title}\n`;
+  const texts = (await chunk(prefix, content)).map((c) => prefix + c);
   const vecs: Float32Array[] = [];
-  const texts = chunk(content).map((c) => `${title}\n${c}`);
-  for await (const batch of m.passageEmbed(texts, 16))
-    vecs.push(...batch.map(normalize));
+  for (let i = 0; i < texts.length; i += 16) vecs.push(...(await embed(texts.slice(i, i + 16))).map(normalize));
   return vecs;
 }
 
@@ -338,7 +418,7 @@ async function recall(a: Record<string, unknown>) {
 
   // Vector ranking: best-matching chunk per memory.
   // ponytail: brute-force dot product over all chunks; fine to ~100k chunks, add sqlite-vec if recall gets slow.
-  const q = normalize(await (await model()).queryEmbed(query));
+  const q = normalize((await embed([`query: ${query}`]))[0]);
   const best = new Map<number, number>();
   const chunkRows = db
     .prepare(
@@ -540,7 +620,7 @@ server.setRequestHandler(CallToolRequestSchema, async (req) => {
 if (process.argv.includes("--check")) {
   console.log("Loading the embedding model (the first run downloads ~65MB)...");
   try {
-    await (await model()).queryEmbed("check");
+    await embed(["query: check"]);
     console.log(`xgmem ok: Node ${process.version}, model in ${MODEL_DIR}, database ${path.join(HOME, "xgmem.db")}`);
   } catch (e) {
     console.error("xgmem: failed to load embedding model:", e);

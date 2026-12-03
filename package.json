@@ -24,7 +24,7 @@
   },
   "type": "module",
   "bin": {
-    "xgmem": "dist/cli.js"
+    "xgmem": "dist/index.js"
   },
   "files": [
     "dist"
@@ -40,15 +40,20 @@
     "prepublishOnly": "npm test"
   },
   "dependencies": {
+    "@huggingface/tokenizers": "^0.2.0",
     "@modelcontextprotocol/sdk": "^1.32.2",
-    "fastembed": "^3.0.0"
+    "onnxruntime-node": "^1.31.1"
   },
   "devDependencies": {
+    "@types/better-sqlite3": "^9.6.0",
     "@types/node": "^22",
     "shx": "^0.3.4",
     "typescript": "^5.6.2"
   },
   "engines": {
-    "node": ">=22.16"
+    "node": ">=18"
+  },
+  "optionalDependencies": {
+    "better-sqlite3-v11": "npm:better-sqlite3@^11.10.0"
   }
 }
