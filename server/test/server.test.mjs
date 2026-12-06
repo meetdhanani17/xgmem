@@ -284,6 +284,7 @@ test("server", { skip: !process.env.DATABASE_URL && "DATABASE_URL not set" }, as
     const yFact = await alice("POST", "/v1/memories", { project: yName, title: "Project Y recording setup",
       content: "Project Y shoots: 4K 30fps, lavalier mic, studio B with softbox key light at 45 degrees." });
     assert.equal(yFact.body.space, `project:${yName}`);
+    assert.equal(yFact.body.applies_to, undefined); // scoped by its project space, not "everywhere"
 
     const ids = (r) => r.body.map((m) => m.id);
     // Working on Y: style and technique come back, client X's brand rules do not.

@@ -105,7 +105,7 @@ async function projectOfRepo(c: PoolClient, ctx: Ctx, repo: string): Promise<str
 
 /** For telling the agent and user that a repo is not mapped to a project (instead of failing silently). */
 export const unregisteredRepoNotice = (repo: string) =>
-  `Repository ${normalizeRemote(repo)} is not registered to any xgmem project, so project memories are not included and saves go to personal. An org admin can add it under Projects > Repositories.`;
+  `Repository ${normalizeRemote(repo)} is not registered to any xgmem project, so project memories are not included and saves go to personal. Create the project with the create_project tool (org owner/admin), or add the repository on the dashboard under Projects.`;
 
 export async function repoRegistered(ctx: Ctx, repo: string) {
   return withUser(ctx, async (c) => (await projectOfRepo(c, ctx, repo)) !== null);
@@ -215,7 +215,9 @@ export async function save(ctx: Ctx, input: unknown) {
     await writeChunks(c, rows[0].id, space.id, vectors);
     await audit(c, ctx, "memory.save", rows[0].id, { space: space.id, redacted });
     const notice = a.repo && !projectId && !a.scope ? unregisteredRepoNotice(a.repo) : undefined;
-    return { id: rows[0].id as string, space: label(space), applies_to: context ? "this_project" : "everywhere", redacted, notice };
+    // applies_to only means something for personal memories; project and org memories are scoped by their space.
+    const appliesTo = space.kind === "personal" ? { applies_to: context ? "this_project" : "everywhere" } : {};
+    return { id: rows[0].id as string, space: label(space), ...appliesTo, redacted, notice };
   });
 }
 
