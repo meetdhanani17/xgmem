@@ -30,17 +30,38 @@ async function api(path, init = {}, ms = 4000) {
   return res.json();
 }
 
+/** <private>…</private> never leaves this machine (the server strips it too). */
+const stripPrivate = (t) => t.replace(/<private>[\s\S]*?(?:<\/private>|$)/gi, "[private]");
+
 async function context(params) {
   const q = new URLSearchParams(Object.entries(params).filter(([, v]) => v));
   const r = await api(`/v1/context?${q}`);
   if (r.count) process.stdout.write(r.text + "\n");
 }
 
-const capture = (input, content, end) =>
+/** SessionStart: tell Claude the repo (so it needn't run git before every memory call) plus recent memory.
+ * A rejected token is reported to the user once per session; an unreachable server stays silent. */
+async function start(input) {
+  const repo = repoOf(input.cwd);
+  let r;
+  try {
+    r = await api(`/v1/context?${new URLSearchParams(repo ? { repo } : {})}`);
+  } catch (e) {
+    if (e.message === "401")
+      process.stdout.write(JSON.stringify({ systemMessage: "xgmem: the API token was rejected. Create a new one on the dashboard's Tokens page and update it in the xgmem plugin's settings (/plugin)." }));
+    return;
+  }
+  const lines = [];
+  if (repo) lines.push(`xgmem: this repository is ${repo}. Pass it as \`repo\` to search_memory and save_memory.`);
+  if (r.count) lines.push(r.text);
+  if (lines.length) process.stdout.write(lines.join("\n") + "\n");
+}
+
+const capture = (input, content, end, ms = 10000) =>
   api("/v1/capture", {
     method: "POST",
-    body: JSON.stringify({ sessionId: input.session_id, agent: "claude-code", repo: repoOf(input.cwd), content, end }),
-  }, 10000);
+    body: JSON.stringify({ sessionId: input.session_id, agent: "claude-code", repo: repoOf(input.cwd), content: stripPrivate(content), end }),
+  }, ms);
 
 /** Every assistant text block since the user's last prompt. `last_assistant_message` alone is only
  * the final block, which after tool calls is often a one-line wrap-up. Falls back to it when the
@@ -69,12 +90,12 @@ const promptFile = (id) => join(DATA, `${String(id).replace(/[^\w-]/g, "_")}.txt
 async function run(event, input) {
   if (!URL_ || !TOKEN || !input.session_id) return;
   const file = promptFile(input.session_id);
-  if (event === "start") return context({ repo: repoOf(input.cwd) });
+  if (event === "start") return start(input);
   if (event === "prompt") {
     mkdirSync(DATA, { recursive: true });
     writeFileSync(file, input.prompt ?? "");
     // Only search for prompts with something to search for.
-    if ((input.prompt ?? "").trim().length >= 12) return context({ repo: repoOf(input.cwd), q: input.prompt.slice(0, 500), limit: "5" });
+    if ((input.prompt ?? "").trim().length >= 12) return context({ repo: repoOf(input.cwd), q: stripPrivate(input.prompt).slice(0, 500), limit: "5" });
     return;
   }
   if (event === "stop") {
@@ -88,7 +109,7 @@ async function run(event, input) {
   }
   if (event === "end") {
     rmSync(file, { force: true });
-    return capture(input, "", true);
+    return capture(input, "", true, 4000); // the SessionEnd hook is killed after 5 s
   }
 }
 

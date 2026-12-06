@@ -1,6 +1,10 @@
 # xgmem plugin for Claude Code
 
-Shared memory for Claude Code. MCP tools (`search_memory`, `save_memory`, …) plus hooks:
+Shared memory for Claude Code. MCP tools (`search_memory`, `save_memory`, …), a command, and hooks.
+
+| Command | Does |
+|---|---|
+| `/xgmem:remember [text]` | saves `text` as a memory; with no text, saves the most useful things learned in the conversation (up to 3, updating duplicates) |
 
 | Hook | Does |
 |---|---|
@@ -23,8 +27,18 @@ Shared memory for Claude Code. MCP tools (`search_memory`, `save_memory`, …) p
    unless you run your own server (see `server/` in this repo).
 4. Restart Claude Code, then check `/mcp` shows `xgmem` connected.
 
-Outside the plugin, `XGMEM_URL` / `XGMEM_TOKEN` work too. Every hook exits 0 on any error. Wrap
-text in `<private>…</private>` to keep it out of capture.
+**Requirements:** the hooks run with `node` from your `PATH` (Node 18 or newer). Without it the MCP
+tools still work, but memory isn't loaded at session start and turns aren't captured.
+
+**Permissions:** Claude asks before its first use of each xgmem tool. Choose "don't ask again" for
+`search_memory` and `save_memory` so recall and saving stay quiet.
+
+**Privacy:** text inside `<private>…</private>` in a prompt is replaced with `[private]` before it
+leaves your machine. Secrets the server recognises (keys, tokens, passwords) are redacted before
+storage.
+
+If the token is revoked or wrong, a notice appears at session start. Otherwise every hook fails
+silently and never blocks Claude. Outside the plugin, `XGMEM_URL` / `XGMEM_TOKEN` work too.
 
 Test a hook by hand:
 
