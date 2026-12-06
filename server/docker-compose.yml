@@ -37,7 +37,10 @@ services:
       XGMEM_EXTRACT_MODEL: ${XGMEM_EXTRACT_MODEL:-nvidia/nemotron-3.5-lightning:free}
       XGMEM_CAPTURE_IDLE_MINUTES: ${XGMEM_CAPTURE_IDLE_MINUTES:-30}
       XGMEM_AUTO_APPROVE_CONFIDENCE: ${XGMEM_AUTO_APPROVE_CONFIDENCE:-} # empty = every extracted memory waits in the inbox
+      XGMEM_EXTRACT_PER_MINUTE: ${XGMEM_EXTRACT_PER_MINUTE:-} # empty = 10 LLM extraction calls a minute
       XGMEM_EMBED_WORKERS: ${XGMEM_EMBED_WORKERS:-} # empty = half the CPUs, max 8 (~160 MB each)
+      XGMEM_MIN_SIMILARITY: ${XGMEM_MIN_SIMILARITY:-} # empty = 0.58 (search relevance floor)
+      XGMEM_PUBLIC_URL: ${XGMEM_PUBLIC_URL:-} # this API's public address (OAuth issuer); empty = from request headers
     ports: ["${XGMEM_PORT:-3000}:3000"]
 
 volumes:

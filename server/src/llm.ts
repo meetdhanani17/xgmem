@@ -59,6 +59,26 @@ export function parseItems(reply: string): Extracted[] {
   }).slice(0, 20);
 }
 
+/** The provider said "too many requests": try again after `retryAfterMs`, without counting it as a failure. */
+export class RateLimited extends Error {
+  constructor(public retryAfterMs: number) {
+    super(`LLM provider rate limit; retry in ${Math.round(retryAfterMs / 1000)} s`);
+  }
+}
+
+/** Wait time from Retry-After (seconds or a date) or OpenRouter's X-RateLimit-Reset (epoch ms); else 60 s. */
+function retryAfter(res: Response) {
+  const ra = res.headers.get("retry-after");
+  if (ra) {
+    const s = Number(ra);
+    const ms = Number.isFinite(s) ? s * 1000 : Date.parse(ra) - Date.now();
+    if (ms > 0) return Math.min(ms, 86_400_000);
+  }
+  const reset = Number(res.headers.get("x-ratelimit-reset"));
+  if (reset > Date.now()) return Math.min(reset - Date.now(), 86_400_000);
+  return 60_000;
+}
+
 export async function extractMemories(transcript: string): Promise<Extracted[]> {
   const { key, url, model } = settings();
   if (!key) throw new Error("Extraction is not configured (OPENROUTER_API_KEY)");
@@ -75,6 +95,7 @@ export async function extractMemories(transcript: string): Promise<Extracted[]> 
     }),
     signal: AbortSignal.timeout(180_000),
   });
+  if (res.status === 429) throw new RateLimited(retryAfter(res));
   if (!res.ok) throw new Error(`LLM request failed: ${res.status} ${(await res.text()).slice(0, 300)}`);
   const data = await res.json();
   return parseItems(String(data?.choices?.[0]?.message?.content ?? ""));

@@ -2,7 +2,7 @@ import { ConflictException, ForbiddenException, NotFoundException } from "@nestj
 import type { PoolClient } from "pg";
 import { z } from "zod";
 import { audit, type Ctx, withUser } from "./db";
-import { embed } from "./embed";
+import { embed, embedMemory } from "./embed";
 import { redact, stripPrivate } from "./redact";
 
 const KINDS = ["note", "decision", "convention", "preference", "fact", "gotcha"] as const;
@@ -26,7 +26,15 @@ export const SaveInput = Where.extend({
   scope: z
     .enum(["personal", "organization", "project"])
     .optional()
-    .describe("Default: project when the repo/project resolves, else personal. Organization needs an org admin."),
+    .describe(
+      "Default: personal for kind=preference; otherwise project when the repo/project resolves, else personal. Organization needs an org admin."
+    ),
+  applies_to: z
+    .enum(["everywhere", "this_project"])
+    .optional()
+    .describe(
+      "Personal memories only. everywhere: reusable know-how (your style, techniques, tools, preferences), shown in every project. this_project: about the current repo/project only, never shown elsewhere. Default: everywhere for preferences or when no repo/project is given, else this_project."
+    ),
   origin: z
     .enum(["USER_ASSERTED", "REPOSITORY_VERIFIED", "AGENT_INFERRED"])
     .default("AGENT_INFERRED")
@@ -61,20 +69,52 @@ export const normalizeRemote = (r: string) =>
     .toLowerCase()
     .replace(/^[a-z+]+:\/\//, "")
     .replace(/^[^@/]+@/, "")
+    .replace(/^www\./, "")
     .replace(/^([^/:]+):(?!\d+\/)/, "$1/")
     .replace(/:\d+\//, "/")
     .replace(/\/+$/, "")
     .replace(/\.git$/, "");
 
+/** Stores chunks 1..n of a memory (chunk 0 is memories.embedding). Same transaction as the memory row. */
+export async function writeChunks(c: PoolClient, memoryId: string, spaceId: string, vectors: string[]) {
+  if (vectors.length < 2) return;
+  await c.query(
+    `INSERT INTO memory_chunks (memory_id, space_id, idx, embedding)
+     SELECT $1, $2, i, v::vector FROM unnest($3::text[]) WITH ORDINALITY AS t(v, i)`,
+    [memoryId, spaceId, vectors.slice(1)]
+  );
+}
+
 const notAccessible = () => new NotFoundException("Project not found or not accessible");
+
+/** The project a remote is registered to. Exact match first; otherwise the same owner/repo path
+ * under any host, if exactly one project has it: covers ssh host aliases (git@github-work:org/repo,
+ * used for multiple GitHub accounts), mirrors and enterprise hostnames. */
+async function projectOfRepo(c: PoolClient, ctx: Ctx, repo: string): Promise<string | null> {
+  const remote = normalizeRemote(repo);
+  const exact = await c.query("SELECT project_id FROM repositories WHERE organization_id = $1 AND remote = $2", [ctx.orgId, remote]);
+  if (exact.rows[0]) return exact.rows[0].project_id;
+  const path = remote.slice(remote.indexOf("/") + 1);
+  if (!remote.includes("/") || !path.includes("/")) return null; // need at least owner/repo
+  const byPath = await c.query(
+    "SELECT DISTINCT project_id FROM repositories WHERE organization_id = $1 AND substr(remote, strpos(remote, '/') + 1) = $2",
+    [ctx.orgId, path]
+  );
+  return byPath.rows.length === 1 ? byPath.rows[0].project_id : null;
+}
+
+/** For telling the agent and user that a repo is not mapped to a project (instead of failing silently). */
+export const unregisteredRepoNotice = (repo: string) =>
+  `Repository ${normalizeRemote(repo)} is not registered to any xgmem project, so project memories are not included and saves go to personal. An org admin can add it under Projects > Repositories.`;
+
+export async function repoRegistered(ctx: Ctx, repo: string) {
+  return withUser(ctx, async (c) => (await projectOfRepo(c, ctx, repo)) !== null);
+}
 
 async function resolveProject(c: PoolClient, ctx: Ctx, w: z.infer<typeof Where>): Promise<string | null> {
   if (w.repo) {
-    const r = await c.query("SELECT project_id FROM repositories WHERE organization_id = $1 AND remote = $2", [
-      ctx.orgId,
-      normalizeRemote(w.repo),
-    ]);
-    if (r.rows[0]) return r.rows[0].project_id;
+    const id = await projectOfRepo(c, ctx, w.repo);
+    if (id) return id;
   }
   if (!w.project) return null; // unregistered repo: work without project context
   const r = await c.query("SELECT id FROM projects WHERE organization_id = $1 AND (name = $2 OR id::text = $2)", [
@@ -83,6 +123,18 @@ async function resolveProject(c: PoolClient, ctx: Ctx, w: z.infer<typeof Where>)
   ]);
   if (!r.rows[0]) throw notAccessible();
   return r.rows[0].id;
+}
+
+/** Context keys of where the agent is working: personal memories tied to any of them are in scope. */
+async function locationKeys(c: PoolClient, w: z.infer<typeof Where>, projectId: string | null): Promise<string[]> {
+  const keys: string[] = [];
+  if (w.repo) keys.push(`repo:${normalizeRemote(w.repo)}`);
+  if (projectId) {
+    keys.push(`project:${projectId}`);
+    const r = await c.query("SELECT remote FROM repositories WHERE project_id = $1", [projectId]);
+    for (const { remote } of r.rows) keys.push(`repo:${remote}`);
+  }
+  return [...new Set(keys)];
 }
 
 export async function spaces(c: PoolClient, ctx: Ctx, writable = false): Promise<Space[]> {
@@ -130,10 +182,14 @@ export async function save(ctx: Ctx, input: unknown) {
   const parsed = SaveInput.parse(input);
   const { title, content, redacted } = clean(parsed.title, parsed.content);
   const a = { ...parsed, title, content };
-  const vector = await embed(`${a.title}\n${a.content}`, "passage"); // before the transaction: no connection held
+  const vectors = await embedMemory(a.title, a.content); // before the transaction: no connection held
   return withUser(ctx, async (c) => {
     const projectId = await resolveProject(c, ctx, a);
-    const scope = a.scope ?? (projectId ? "project" : "personal");
+    const scope = a.scope ?? (a.kind === "preference" ? "personal" : projectId ? "project" : "personal");
+    const here = projectId ? `project:${projectId}` : a.repo ? `repo:${normalizeRemote(a.repo)}` : null;
+    const applies = a.applies_to ?? (a.kind === "preference" || !here ? "everywhere" : "this_project");
+    if (applies === "this_project" && !here) throw new NotFoundException("applies_to=this_project needs `repo` or `project`");
+    const context = scope === "personal" && applies === "this_project" ? here : null;
     const space = (await spaces(c, ctx, true)).find(
       (s) => s.kind === scope && (scope !== "project" || s.project_id === projectId)
     );
@@ -141,8 +197,8 @@ export async function save(ctx: Ctx, input: unknown) {
     if (!space && !projectId) throw new NotFoundException("No project given: pass `repo` or `project`");
     if (!space) throw notAccessible();
     const { rows } = await c.query(
-      `INSERT INTO memories (space_id, title, content, kind, origin, source_agent, source_repo, created_by, embedding)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9) RETURNING id`,
+      `INSERT INTO memories (space_id, title, content, kind, origin, source_agent, source_repo, created_by, embedding, context)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10) RETURNING id`,
       [
         space.id,
         a.title,
@@ -152,29 +208,59 @@ export async function save(ctx: Ctx, input: unknown) {
         a.agent ?? null,
         a.repo ? normalizeRemote(a.repo) : null,
         ctx.userId,
-        vector,
+        vectors[0],
+        context,
       ]
     );
+    await writeChunks(c, rows[0].id, space.id, vectors);
     await audit(c, ctx, "memory.save", rows[0].id, { space: space.id, redacted });
-    return { id: rows[0].id as string, space: label(space), redacted };
+    const notice = a.repo && !projectId && !a.scope ? unregisteredRepoNotice(a.repo) : undefined;
+    return { id: rows[0].id as string, space: label(space), applies_to: context ? "this_project" : "everywhere", redacted, notice };
   });
 }
 
 // Hybrid search inside Postgres: vector and lexical candidate lists, fused with Reciprocal Rank
 // Fusion (k = 60) instead of adding incomparable raw scores. Lexical terms are OR-ed so a long
 // question still matches, and ts_rank_cd ranks rows matching more terms first.
+// Relevance floor, because nearest-neighbour search always has a "nearest" row and OR-ed words
+// match something: without it gibberish or an off-topic question returned the whole space.
+// A memory found only by meaning needs cosine similarity >= MIN_SIMILARITY; one that also shares
+// a (non-stopword) word with the query needs only MIN_SIMILARITY - 0.08, since the word match is
+// independent evidence (identifiers like recon_exceptions embed weakly). Tuned with bench/eval.mjs
+// (bge-small, BGE query prefix): gibberish and off-topic questions reach ~0.57 against some memory;
+// true paraphrases go as low as ~0.57 too, which is why the word match matters.
+const MIN_SIMILARITY = Number(process.env.XGMEM_MIN_SIMILARITY) || 0.58;
+// Personal memories tied to a project/repo only count there. $7 = keys of where the agent is
+// working, or NULL to skip the check (scope=all).
+const IN_CONTEXT = (t: string) => `($7::text[] IS NULL OR ${t}.context IS NULL OR ${t}.context = ANY($7::text[]))`;
 const SEARCH_SQL = `
 WITH vec AS (
-  SELECT id, row_number() OVER (ORDER BY d) AS r FROM (
-    SELECT id, embedding <=> $1::vector AS d FROM memories
-     WHERE status = 'active' AND space_id = ANY($3::uuid[])
-     ORDER BY d LIMIT 40) v
+  -- Best chunk per memory: chunk 0 from memories, chunks 1..n from memory_chunks, each list from
+  -- its own HNSW index, then the smallest distance per memory.
+  SELECT id, d, row_number() OVER (ORDER BY d) AS r FROM (
+    SELECT id, min(d) AS d FROM (
+      (SELECT id, embedding <=> $1::vector AS d FROM memories
+        WHERE status = 'active' AND space_id = ANY($3::uuid[]) AND ${IN_CONTEXT("memories")}
+        ORDER BY d LIMIT 40)
+      UNION ALL
+      (SELECT c.memory_id, c.embedding <=> $1::vector AS d FROM memory_chunks c JOIN memories m ON m.id = c.memory_id
+        WHERE m.status = 'active' AND c.space_id = ANY($3::uuid[]) AND ${IN_CONTEXT("m")}
+        ORDER BY d LIMIT 120)
+    ) u GROUP BY id ORDER BY d LIMIT 40) v
+   WHERE d <= $6
 ), q AS (
-  SELECT replace(plainto_tsquery('simple', $2)::text, ' & ', ' | ')::tsquery AS q
+  -- Query words OR-ed, minus English stopwords: "how do I ..." otherwise matched most memories on
+  -- "how"/"do"/"i" alone. Lexemes stay unstemmed ('simple') to match the tsv column. Only
+  -- stopwords -> NULL query -> no lexical hits.
+  SELECT to_tsquery('simple', string_agg(quote_literal(lexeme), ' | ')) AS q
+    FROM unnest(to_tsvector('simple', $2))
+   WHERE to_tsvector('english', lexeme) <> ''::tsvector
 ), lex AS (
   SELECT id, row_number() OVER (ORDER BY rank DESC) AS r FROM (
     SELECT m.id, ts_rank_cd(m.tsv, q.q) AS rank FROM memories m, q
-     WHERE m.status = 'active' AND m.space_id = ANY($3::uuid[]) AND m.tsv @@ q.q
+     WHERE m.status = 'active' AND m.space_id = ANY($3::uuid[]) AND m.tsv @@ q.q AND ${IN_CONTEXT("m")}
+       AND LEAST(m.embedding <=> $1::vector,
+                 (SELECT min(c.embedding <=> $1::vector) FROM memory_chunks c WHERE c.memory_id = m.id)) <= $6
      ORDER BY rank DESC LIMIT 40) l
 )
 SELECT m.id, m.space_id, m.title, m.content, m.kind, m.origin, m.created_at,
@@ -182,7 +268,7 @@ SELECT m.id, m.space_id, m.title, m.content, m.kind, m.origin, m.created_at,
   FROM memories m
   LEFT JOIN vec ON vec.id = m.id
   LEFT JOIN lex ON lex.id = m.id
- WHERE m.id IN (SELECT id FROM vec UNION SELECT id FROM lex)
+ WHERE (vec.d <= $5 OR lex.id IS NOT NULL)
  ORDER BY score DESC, m.created_at DESC
  LIMIT $4`;
 
@@ -193,7 +279,8 @@ export async function search(ctx: Ctx, input: unknown) {
     const projectId = await resolveProject(c, ctx, a);
     const allowed = pick(await spaces(c, ctx), a.scope, projectId);
     const byId = new Map(allowed.map((s) => [s.id, s]));
-    const { rows } = await c.query(SEARCH_SQL, [vector, a.query, [...byId.keys()], a.limit]);
+    const keys = a.scope === "all" ? null : await locationKeys(c, a, projectId);
+    const { rows } = await c.query(SEARCH_SQL, [vector, a.query, [...byId.keys()], a.limit, 1 - MIN_SIMILARITY, 1 - (MIN_SIMILARITY - 0.08), keys]);
     await audit(c, ctx, "memory.search", null, { scope: a.scope, spaces: [...byId.keys()], results: rows.map((r) => r.id) });
     return rows.map(({ space_id, score, ...r }) => ({ ...r, space: label(byId.get(space_id)!), score: Number(score) }));
   });
@@ -247,14 +334,15 @@ export async function update(ctx: Ctx, memoryId: string, input: unknown) {
     if (old.status !== "active") throw new ConflictException(`Memory was already superseded by ${old.superseded_by}`);
     const { title, content, redacted } = clean(a.title ?? old.title, a.content ?? old.content);
     // ponytail: embeds while holding the row lock (~tens of ms); fine at this write rate.
-    const vector = await embed(`${title}\n${content}`, "passage");
+    const vectors = await embedMemory(title, content);
     await c.query("UPDATE memories SET status = 'superseded', updated_at = now() WHERE id = $1", [memoryId]);
     const ins = await c.query(
-      `INSERT INTO memories (space_id, title, content, kind, origin, supersedes_id, source_agent, source_repo, created_by, embedding)
-       SELECT space_id, $2, $3, $4, origin, id, source_agent, source_repo, $5, $6 FROM memories WHERE id = $1
-       RETURNING id`,
-      [memoryId, title, content, a.kind ?? old.kind, ctx.userId, vector]
+      `INSERT INTO memories (space_id, title, content, kind, origin, supersedes_id, source_agent, source_repo, created_by, embedding, context)
+       SELECT space_id, $2, $3, $4, origin, id, source_agent, source_repo, $5, $6, context FROM memories WHERE id = $1
+       RETURNING id, space_id`,
+      [memoryId, title, content, a.kind ?? old.kind, ctx.userId, vectors[0]]
     );
+    await writeChunks(c, ins.rows[0].id, ins.rows[0].space_id, vectors);
     await audit(c, ctx, "memory.update", ins.rows[0].id, { supersedes: memoryId, redacted });
     return { id: ins.rows[0].id as string, supersedes: memoryId, redacted };
   });
@@ -286,12 +374,16 @@ export async function approve(ctx: Ctx, memoryId: string, input: unknown) {
     if (!m || m.status !== "pending") throw new NotFoundException("No pending memory with that id");
     const { title, content } = clean(a.title ?? m.title, a.content ?? m.content);
     const changed = title !== m.title || content !== m.content;
-    const vector = changed ? await embed(`${title}\n${content}`, "passage") : null;
+    const vectors = changed ? await embedMemory(title, content) : null;
     await c.query(
       `UPDATE memories SET status = 'active', title = $2, content = $3, kind = $4, embedding = COALESCE($5::vector, embedding), updated_at = now()
         WHERE id = $1`,
-      [memoryId, title, content, a.kind ?? m.kind, vector]
+      [memoryId, title, content, a.kind ?? m.kind, vectors?.[0] ?? null]
     );
+    if (vectors) {
+      await c.query("DELETE FROM memory_chunks WHERE memory_id = $1", [memoryId]);
+      await writeChunks(c, memoryId, m.space_id, vectors);
+    }
     await audit(c, ctx, "memory.approve", memoryId, { edited: changed });
     return { id: memoryId, status: "active" };
   });
@@ -317,11 +409,13 @@ export async function context(ctx: Ctx, input: unknown) {
       const all = await spaces(c, ctx);
       const allowed = all.filter((s) => s.kind !== "project" || s.project_id === projectId);
       const byId = new Map(allowed.map((s) => [s.id, s]));
+      const keys = await locationKeys(c, a, projectId);
       const { rows } = await c.query(
         `SELECT id, space_id, title, content, kind FROM memories
           WHERE status = 'active' AND space_id = ANY($1::uuid[]) AND kind IN ('decision', 'convention', 'gotcha', 'preference')
+            AND (context IS NULL OR context = ANY($3::text[]))
           ORDER BY created_at DESC LIMIT $2`,
-        [[...byId.keys()], a.limit]
+        [[...byId.keys()], a.limit, keys]
       );
       await audit(c, ctx, "memory.context", null, { results: rows.map((r) => r.id) });
       return rows.map(({ space_id, ...r }) => ({ ...r, space: label(byId.get(space_id)!) }));

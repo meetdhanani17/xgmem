@@ -37,6 +37,9 @@ const s = (f: FormData, k: string) => {
 
 type Session = { session: string; expiresAt: string };
 
+/** Where to go after sign-in: only a path on this site (no open redirect), else the memories page. */
+const safeNext = (next: string | undefined) => (next && /^\/(?![/\\])/.test(next) ? next : "/memories");
+
 // ---------- auth ----------
 
 export async function login(_: State, f: FormData) {
@@ -47,7 +50,7 @@ export async function login(_: State, f: FormData) {
       body: { email: s(f, "email"), password: f.get("password") },
     });
     await setSession(r.session, r.expiresAt);
-    redirect("/memories");
+    redirect(safeNext(s(f, "next")));
   });
 }
 
@@ -235,11 +238,15 @@ claude plugin install xgmem@xgmem --config server_url=${publicApiUrl()} --config
         },
         {
           label:
-            "Codex (~/.codex/config.toml, with XGMEM_TOKEN set to the token)",
-          code: `[mcp_servers.xgmem]\nurl = "${url}"\nbearer_token_env_var = "XGMEM_TOKEN"`,
+            "Codex, Cursor and Grok Build (MCP tools + hooks for session memory and capture; run in a clone of github.com/meetdhanani17/xgmem)",
+          code: `cd plugins/xgmem && XGMEM_TOKEN=${t.token} node scripts/setup.mjs all --server ${publicApiUrl()}`,
         },
         {
-          label: "Cursor (~/.cursor/mcp.json)",
+          label: "Codex, MCP tools only (~/.codex/config.toml)",
+          code: `[mcp_servers.xgmem]\nurl = "${url}"\nhttp_headers = { "Authorization" = "Bearer ${t.token}" }`,
+        },
+        {
+          label: "Cursor, MCP tools only (~/.cursor/mcp.json)",
           code: JSON.stringify(
             {
               mcpServers: {
@@ -252,6 +259,23 @@ claude plugin install xgmem@xgmem --config server_url=${publicApiUrl()} --config
         },
       ],
     };
+  });
+}
+
+// ---------- OAuth (ChatGPT, grok.com, Claude.ai) ----------
+
+/** Approve or deny an app's sign-in request, then send the browser back to the app. */
+export async function decideOAuth(f: FormData) {
+  const id = s(f, "request");
+  const decision = f.get("decision") === "approve" ? "approve" : "deny";
+  const r = await api<{ redirect: string }>(`/v1/oauth/requests/${encodeURIComponent(id ?? "")}/${decision}`, { method: "POST" });
+  redirect(r.redirect);
+}
+
+export async function revokeApp(_: State, f: FormData) {
+  return act(async () => {
+    await api(`/v1/oauth/apps/${encodeURIComponent(s(f, "id") ?? "")}`, { method: "DELETE" });
+    return "Disconnected";
   });
 }
 

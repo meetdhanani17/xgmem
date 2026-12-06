@@ -39,7 +39,11 @@ services:
       XGMEM_EXTRACT_MODEL: ${XGMEM_EXTRACT_MODEL:-nvidia/nemotron-3.5-lightning:free}
       XGMEM_CAPTURE_IDLE_MINUTES: ${XGMEM_CAPTURE_IDLE_MINUTES:-30}
       XGMEM_AUTO_APPROVE_CONFIDENCE: ${XGMEM_AUTO_APPROVE_CONFIDENCE:-}
+      XGMEM_EXTRACT_PER_MINUTE: ${XGMEM_EXTRACT_PER_MINUTE:-} # empty = 10 LLM extraction calls a minute
       XGMEM_EMBED_WORKERS: ${XGMEM_EMBED_WORKERS:-}
+      XGMEM_MIN_SIMILARITY: ${XGMEM_MIN_SIMILARITY:-}
+      # This API's public address: the OAuth issuer that ChatGPT / grok.com / Claude.ai connectors discover.
+      XGMEM_PUBLIC_URL: ${XGMEM_PUBLIC_URL:-}
     # Localhost only: nginx on this machine terminates TLS and proxies to it (see nginx.conf).
     ports: ["127.0.0.1:${XGMEM_PORT:-3000}:3000"]
 

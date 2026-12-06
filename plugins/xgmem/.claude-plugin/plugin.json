@@ -1,6 +1,6 @@
 {
   "name": "xgmem",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "Shared memory for Claude Code: MCP tools to recall and save memories, plus hooks that load context at session start and send turns to the server for memory extraction.",
   "author": { "name": "Meet Dhanani", "email": "meetdhanani33@gmail.com" },
   "homepage": "https://app.xgmem.meetdhanani.com",

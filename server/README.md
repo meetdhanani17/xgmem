@@ -63,7 +63,9 @@ DATABASE_URL=postgres://xgmem:xgmem@localhost:5434/xgmem_test npm test
 
 Three bearer credentials, all random and stored only as SHA-256: **API tokens** (`xgm_…`, for
 agents, no expiry), **sessions** (`xgs_…`, dashboard login, 7 days) and **invites** (`xgi_…`,
-one-time set-password link, 7 days; never accepted as an API credential).
+one-time set-password link, 7 days; never accepted as an API credential), plus **OAuth** tokens
+for apps that sign in instead (`xgo_…` access, 1 hour, accepted only on `/mcp`; `xgr_…` refresh,
+30 days, rotated on every use).
 
 Without a credential:
 
@@ -98,7 +100,24 @@ With `Authorization: Bearer <token or session>`:
 | `POST /v1/admin/projects/:project/repositories {remote}`, `DELETE …/repositories/:id`                    | link git remotes                                                                                    |
 | `GET /v1/admin/audit?limit=&before=`                                                                     | audit log (admins)                                                                                  |
 
+OAuth 2.1 for MCP clients (MCP authorization spec), without a credential: `GET
+/.well-known/oauth-protected-resource`, `GET /.well-known/oauth-authorization-server`, `POST
+/oauth/register` (dynamic client registration; redirect URIs must be https or loopback http),
+`GET /oauth/authorize` (code flow, PKCE S256 required; sends the browser to the dashboard's
+`/oauth/consent` page), `POST /oauth/token` (form-encoded `authorization_code` / `refresh_token`).
+An unauthenticated `/mcp` call answers `401` with `WWW-Authenticate: Bearer resource_metadata=…`.
+With a dashboard session: `GET /v1/oauth/requests/:id`, `POST …/approve|deny`, `GET /v1/oauth/apps`,
+`DELETE /v1/oauth/apps/:clientId` (disconnect). Set `XGMEM_PUBLIC_URL` to this API's public address.
+
 ## Connect agents
+
+**ChatGPT, grok.com, Claude.ai** (no token): add a custom connector / MCP server with the URL
+`https://xgmem.example.com/mcp`, choose OAuth if asked, and sign in and approve on the dashboard.
+They have no hooks: memory works through the tools.
+
+**Claude Code**: the plugin in `plugins/xgmem`. **Codex, Cursor, Grok Build**: `node
+plugins/xgmem/scripts/setup.mjs all` adds the MCP server and the hooks (see the plugin README).
+MCP tools only, by hand:
 
 Each developer gets a token (`POST /v1/tokens`) and keeps it in `XGMEM_TOKEN`.
 
@@ -164,5 +183,5 @@ the top of the file; `BENCH_SCALE=0.2` for a quick run). It never calls the LLM.
 ## Not in v1 (add when needed)
 
 Promotion workflow (project → org) ·
-graph relationships · chunked embeddings for long memories · SSO/OIDC · separate search engines
+graph relationships · SSO/OIDC · separate search engines
 (Qdrant/OpenSearch/Neo4j) — only if an evaluation set shows Postgres falls short.
