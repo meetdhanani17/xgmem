@@ -1,0 +1,14 @@
+{
+  "name": "xgmem",
+  "owner": { "name": "Meet Dhanani", "url": "https://github.com/meetdhanani17" },
+  "description": "Plugins for xgmem, shared memory for AI coding agents",
+  "plugins": [
+    {
+      "name": "xgmem",
+      "source": "./plugins/xgmem",
+      "description": "Recall and save memories across sessions and teammates, with automatic capture",
+      "category": "productivity",
+      "tags": ["memory", "mcp", "context"]
+    }
+  ]
+}

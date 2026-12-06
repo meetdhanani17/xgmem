@@ -1,0 +1,44 @@
+# `docker compose up -d` runs everything: Postgres 17 + pgvector, schema migrations, first-boot
+# organization/admin creation, and the API + MCP server. Settings come from .env (see .env.example).
+name: xgmem
+
+services:
+  db:
+    image: pgvector/pgvector:pg17
+    restart: unless-stopped
+    environment:
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-postgres}
+      XGMEM_DB_PASSWORD: ${XGMEM_DB_PASSWORD:-xgmem}
+    ports: ["127.0.0.1:${XGMEM_DB_PORT:-5434}:5432"] # localhost only: for tests and psql
+    volumes:
+      - ./db/init.sh:/docker-entrypoint-initdb.d/init.sh:ro
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "postgres", "-d", "xgmem"]
+      interval: 2s
+      retries: 30
+
+  server:
+    build: .
+    image: xgmem-server
+    restart: unless-stopped
+    depends_on:
+      db: { condition: service_healthy }
+    environment:
+      DATABASE_URL: postgres://xgmem:${XGMEM_DB_PASSWORD:-xgmem}@db:5432/xgmem
+      XGMEM_ORG: ${XGMEM_ORG:-My Organization}
+      XGMEM_ADMIN_EMAIL: ${XGMEM_ADMIN_EMAIL:-admin@example.com}
+      XGMEM_ADMIN_NAME: ${XGMEM_ADMIN_NAME:-}
+      XGMEM_WEB_URL: ${XGMEM_WEB_URL:-http://localhost:3001} # dashboard address, for invite and sign-up links
+      XGMEM_ALLOW_SIGNUP: ${XGMEM_ALLOW_SIGNUP:-true} # false = invite only
+      XGMEM_SMTP_URL: ${XGMEM_SMTP_URL:-} # empty = emails are printed in this log instead
+      XGMEM_MAIL_FROM: ${XGMEM_MAIL_FROM:-}
+      OPENROUTER_API_KEY: ${OPENROUTER_API_KEY:-} # empty = automatic capture off
+      XGMEM_EXTRACT_MODEL: ${XGMEM_EXTRACT_MODEL:-nvidia/nemotron-3.5-lightning:free}
+      XGMEM_CAPTURE_IDLE_MINUTES: ${XGMEM_CAPTURE_IDLE_MINUTES:-30}
+      XGMEM_AUTO_APPROVE_CONFIDENCE: ${XGMEM_AUTO_APPROVE_CONFIDENCE:-} # empty = every extracted memory waits in the inbox
+      XGMEM_EMBED_WORKERS: ${XGMEM_EMBED_WORKERS:-} # empty = half the CPUs, max 8 (~160 MB each)
+    ports: ["${XGMEM_PORT:-3000}:3000"]
+
+volumes:
+  pgdata:
