@@ -1,0 +1,25 @@
+{
+  "name": "xgmem",
+  "version": "0.2.0",
+  "description": "Shared memory for Claude Code: MCP tools to recall and save memories, plus hooks that load context at session start and send turns to the server for memory extraction.",
+  "author": { "name": "Meet Dhanani", "email": "meetdhanani33@gmail.com" },
+  "homepage": "https://app.xgmem.meetdhanani.com",
+  "repository": "https://github.com/meetdhanani17/xgmem",
+  "license": "MIT",
+  "keywords": ["memory", "mcp", "context", "team"],
+  "userConfig": {
+    "api_token": {
+      "title": "xgmem API token",
+      "description": "Personal API token from https://app.xgmem.meetdhanani.com (Tokens page)",
+      "type": "string",
+      "sensitive": true,
+      "required": true
+    },
+    "server_url": {
+      "title": "xgmem server URL",
+      "description": "Leave as is for the hosted service. Change it only if you run your own xgmem server.",
+      "type": "string",
+      "default": "https://api.xgmem.meetdhanani.com"
+    }
+  }
+}

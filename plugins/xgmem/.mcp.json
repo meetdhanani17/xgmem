@@ -1,0 +1,12 @@
+{
+  "mcpServers": {
+    "xgmem": {
+      "type": "http",
+      "url": "${user_config.server_url}/mcp",
+      "headers": {
+        "Authorization": "Bearer ${user_config.api_token}",
+        "x-xgmem-agent": "claude-code"
+      }
+    }
+  }
+}

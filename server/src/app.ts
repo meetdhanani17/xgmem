@@ -1,0 +1,167 @@
+import {
+  type ArgumentsHost,
+  Body,
+  type CanActivate,
+  Catch,
+  Controller,
+  createParamDecorator,
+  Delete,
+  type ExecutionContext,
+  type ExceptionFilter,
+  Get,
+  HttpCode,
+  Module,
+  Param,
+  Patch,
+  Post,
+  Put,
+  Query,
+  Req,
+  Res,
+  UnauthorizedException,
+  UseGuards,
+} from "@nestjs/common";
+import { APP_FILTER, NestFactory } from "@nestjs/core";
+import type { NestExpressApplication } from "@nestjs/platform-express";
+import { NodeStreamableHTTPServerTransport } from "@modelcontextprotocol/node";
+import type { Request, Response } from "express";
+import * as admin from "./admin";
+import * as auth from "./auth";
+import { capture } from "./capture";
+import type { Ctx } from "./db";
+import { toHttp } from "./errors";
+import { mcpServer } from "./mcp";
+import * as mem from "./memories";
+
+class AuthGuard implements CanActivate {
+  async canActivate(ec: ExecutionContext) {
+    const req = ec.switchToHttp().getRequest();
+    const token = /^Bearer (\S+)$/.exec(req.headers.authorization ?? "")?.[1];
+    const ctx = token && (await admin.authenticate(token));
+    if (!ctx) throw new UnauthorizedException("Missing or invalid API token");
+    req.ctx = ctx;
+    return true;
+  }
+}
+const Caller = createParamDecorator((_: unknown, ec: ExecutionContext): Ctx => ec.switchToHttp().getRequest().ctx);
+
+@Controller()
+class HealthController {
+  @Get("health")
+  health() {
+    return { ok: true };
+  }
+}
+
+/** Dashboard login. No guard: these create credentials. */
+@Controller("v1/auth")
+class AuthController {
+  @Post("login") @HttpCode(200) login(@Body() b: unknown) { return auth.login(b); }
+  @Get("options") options() { return auth.options(); }
+  @Post("signup") @HttpCode(202) signup(@Body() b: unknown) { return auth.signup(b); }
+  @Post("forgot") @HttpCode(202) forgot(@Body() b: unknown) { return auth.forgotPassword(b); }
+  @Get("invite/:token") invite(@Param("token") t: string) { return auth.inviteInfo(t); }
+  @Post("invite") @HttpCode(200) accept(@Body() b: unknown) { return auth.acceptInvite(b); }
+}
+
+@Controller("v1")
+@UseGuards(AuthGuard)
+class MemoryController {
+  @Get("me") me(@Caller() c: Ctx) { return admin.me(c); }
+  @Post("auth/logout") @HttpCode(200) logout(@Caller() c: Ctx) { return auth.logout(c); }
+  @Post("auth/switch") @HttpCode(200) switchOrg(@Caller() c: Ctx, @Body() b: unknown) { return auth.switchOrg(c, b); }
+  @Put("auth/password") password(@Caller() c: Ctx, @Body() b: unknown) { return auth.changePassword(c, b); }
+
+  @Get("orgs") orgs(@Caller() c: Ctx) { return auth.listOrgs(c); }
+  @Post("orgs") createOrg(@Caller() c: Ctx, @Body() b: unknown) { return auth.createOrg(c, b); }
+  @Patch("org") renameOrg(@Caller() c: Ctx, @Body() b: unknown) { return auth.renameOrg(c, b); }
+  @Delete("org") deleteOrg(@Caller() c: Ctx, @Body() b: unknown) { return auth.deleteOrg(c, b); }
+
+  @Get("projects") projects(@Caller() c: Ctx) { return admin.listProjects(c); }
+  @Get("projects/:project") project(@Caller() c: Ctx, @Param("project") p: string) { return admin.getProject(c, p); }
+
+  @Get("spaces") spaces(@Caller() c: Ctx) { return mem.listSpaces(c); }
+  @Get("memories") list(@Caller() c: Ctx, @Query() q: unknown) { return mem.list(c, q); }
+  @Post("memories") save(@Caller() c: Ctx, @Body() b: unknown) { return mem.save(c, b); }
+  @Get("inbox") inbox(@Caller() c: Ctx) { return mem.inbox(c); }
+  @Post("memories/:id/approve") @HttpCode(200) approve(@Caller() c: Ctx, @Param("id") id: string, @Body() b: unknown) { return mem.approve(c, id, b); }
+
+  // For agent plugins (hooks).
+  @Get("context") context(@Caller() c: Ctx, @Query() q: unknown) { return mem.context(c, q); }
+  @Post("capture") @HttpCode(202) capture(@Caller() c: Ctx, @Body() b: unknown) { return capture(c, b); }
+  @Get("memories/search") search(@Caller() c: Ctx, @Query() q: Record<string, string>) { return mem.search(c, { ...q, query: q.q }); }
+  @Get("memories/:id") get(@Caller() c: Ctx, @Param("id") id: string) { return mem.get(c, id); }
+  @Put("memories/:id") update(@Caller() c: Ctx, @Param("id") id: string, @Body() b: unknown) { return mem.update(c, id, b); }
+  @Delete("memories/:id") forget(@Caller() c: Ctx, @Param("id") id: string) { return mem.forget(c, id); }
+
+  @Get("tokens") tokens(@Caller() c: Ctx) { return admin.listTokens(c); }
+  @Post("tokens") createToken(@Caller() c: Ctx, @Body() b: unknown) { return admin.createToken(c, b); }
+  @Delete("tokens/:id") revokeToken(@Caller() c: Ctx, @Param("id") id: string) { return admin.revokeToken(c, id); }
+}
+
+@Controller("v1/admin")
+@UseGuards(AuthGuard)
+class AdminController {
+  @Get("users") users(@Caller() c: Ctx) { return admin.listMembers(c); }
+  @Post("users") addUser(@Caller() c: Ctx, @Body() b: unknown) { return admin.addUser(c, b); }
+  @Post("users/:email/invite") reinvite(@Caller() c: Ctx, @Param("email") e: string) { return admin.reinvite(c, e); }
+  @Delete("users/:email") removeUser(@Caller() c: Ctx, @Param("email") e: string) { return admin.removeUser(c, e); }
+  @Get("audit") audit(@Caller() c: Ctx, @Query() q: unknown) { return admin.listAudit(c, q); }
+
+  @Post("projects") createProject(@Caller() c: Ctx, @Body() b: unknown) { return admin.createProject(c, b); }
+  @Patch("projects/:project") updateProject(@Caller() c: Ctx, @Param("project") p: string, @Body() b: unknown) {
+    return admin.updateProject(c, p, b);
+  }
+  @Delete("projects/:project") deleteProject(@Caller() c: Ctx, @Param("project") p: string, @Body() b: unknown) {
+    return admin.deleteProject(c, p, b);
+  }
+  @Delete("projects/:project/repositories/:id") removeRepo(@Caller() c: Ctx, @Param("project") p: string, @Param("id") id: string) {
+    return admin.removeRepository(c, p, id);
+  }
+  @Put("projects/:project/members") setMember(@Caller() c: Ctx, @Param("project") p: string, @Body() b: unknown) {
+    return admin.setProjectMember(c, p, b);
+  }
+  @Delete("projects/:project/members/:email") removeMember(@Caller() c: Ctx, @Param("project") p: string, @Param("email") e: string) {
+    return admin.removeProjectMember(c, p, e);
+  }
+  @Post("projects/:project/repositories") addRepo(@Caller() c: Ctx, @Param("project") p: string, @Body() b: unknown) {
+    return admin.addRepository(c, p, b);
+  }
+}
+
+/** Hosted MCP over Streamable HTTP, stateless: a fresh server per request, bound to the token's user. */
+@Controller("mcp")
+class McpController {
+  @Post()
+  @UseGuards(AuthGuard)
+  async post(@Caller() c: Ctx, @Req() req: Request, @Res() res: Response) {
+    const server = mcpServer(c, req.header("x-xgmem-agent") ?? undefined);
+    const transport = new NodeStreamableHTTPServerTransport({ sessionIdGenerator: undefined });
+    res.on("close", () => void Promise.allSettled([transport.close(), server.close()]));
+    await server.connect(transport);
+    await transport.handleRequest(req, res, req.body);
+  }
+
+  @Get() @HttpCode(405) get() { return { message: "Use POST (stateless Streamable HTTP)" }; }
+}
+
+@Catch()
+class ErrorFilter implements ExceptionFilter {
+  catch(e: unknown, host: ArgumentsHost) {
+    const [statusCode, message] = toHttp(e);
+    host.switchToHttp().getResponse<Response>().status(statusCode).json({ statusCode, message });
+  }
+}
+
+@Module({
+  controllers: [HealthController, AuthController, MemoryController, AdminController, McpController],
+  providers: [{ provide: APP_FILTER, useClass: ErrorFilter }],
+})
+class AppModule {}
+
+export async function createApp() {
+  const app = await NestFactory.create<NestExpressApplication>(AppModule, { logger: ["error", "warn"], bodyParser: false });
+  app.useBodyParser("json", { limit: "1mb" }); // capture chunks are capped at 200k characters
+  app.enableShutdownHooks();
+  return app;
+}
