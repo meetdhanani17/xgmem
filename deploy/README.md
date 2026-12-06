@@ -1,34 +1,60 @@
-# Deploy xgmem (one server)
+# Deploy xgmem
 
-Runs Postgres + pgvector, the API/MCP server, the dashboard, and Caddy (automatic HTTPS) on one machine.
+| Address | Service | Runs on |
+|---|---|---|
+| `https://api.xgmem.meetdhanani.com` | API + MCP at `/mcp` (`../server`) | your server: Docker Compose (Postgres + pgvector, server) behind your nginx |
+| `https://app.xgmem.meetdhanani.com` | dashboard (`../web`) | Vercel |
 
-| Address | Service |
-|---|---|
-| `https://app.xgmem.meetdhanani.com` | dashboard (`../web`) |
-| `https://api.xgmem.meetdhanani.com` | API + MCP at `/mcp` (`../server`) |
+## API server
 
-## Steps
-
-1. **Server**: Ubuntu VPS, 2 vCPU / 4 GB RAM or more. Install Docker; open ports 80 and 443.
-2. **DNS**: add A records `app.xgmem` and `api.xgmem` under `meetdhanani.com`, pointing at the VPS IP
-   (if the DNS is on Cloudflare, use "DNS only" so Caddy can get certificates).
-3. **Code and settings**:
+1. Ubuntu VPS, 2 vCPU / 2 GB RAM or more, with Docker and nginx. On 2 GB, add 2 GB swap for the image build.
+2. DNS: A record `api.xgmem` under `meetdhanani.com` → the VPS IP.
+3. Code and settings:
 
    ```sh
    git clone https://github.com/meetdhanani17/xgmem.git && cd xgmem/deploy
    cp .env.example .env && nano .env   # passwords, admin email, SMTP, OpenRouter key
    docker compose up -d --build
-   docker compose logs -f server       # first boot prints your admin invite link, once
+   docker compose logs server          # first boot prints your admin invite link
+   curl http://127.0.0.1:3000/health   # {"ok":true}
    ```
 
-4. Open the invite link, set your password, then create an API token on the **Tokens** page.
+   The server listens on `127.0.0.1:3000` only (`XGMEM_PORT` in `.env`), never on a public port.
+
+4. nginx and HTTPS:
+
+   ```sh
+   sudo cp nginx.conf /etc/nginx/sites-available/xgmem-api
+   sudo ln -s /etc/nginx/sites-available/xgmem-api /etc/nginx/sites-enabled/
+   sudo nginx -t && sudo systemctl reload nginx
+   sudo certbot --nginx -d api.xgmem.meetdhanani.com
+   ```
+
+   Keep `proxy_buffering off` and the long timeouts: MCP responses can be streamed.
+
 5. Check: `curl https://api.xgmem.meetdhanani.com/health` returns `{"ok":true}`.
+
+## Dashboard (Vercel)
+
+1. Vercel → **Add New → Project** → import `meetdhanani17/xgmem`. Set **Root Directory** to `web`
+   (framework: Next.js, detected).
+2. Environment variables (Production):
+
+   | Name | Value |
+   |---|---|
+   | `XGMEM_API_URL` | `https://api.xgmem.meetdhanani.com` |
+   | `XGMEM_PUBLIC_API_URL` | `https://api.xgmem.meetdhanani.com` |
+   | `XGMEM_WEB_URL` | `https://app.xgmem.meetdhanani.com` |
+
+3. Deploy, then **Settings → Domains** → add `app.xgmem.meetdhanani.com`. Add the DNS record Vercel shows
+   (a CNAME `app.xgmem` → `cname.vercel-dns.com`, or the value it gives you).
+4. Open the invite link from the server log; it points at the dashboard. Set your password, then create an
+   API token on **Tokens**.
 
 ## Update
 
-```sh
-git pull && docker compose up -d --build
-```
+- API: `git pull && docker compose up -d --build` in `deploy/`.
+- Dashboard: Vercel redeploys on every push to `main`.
 
 ## Backups
 

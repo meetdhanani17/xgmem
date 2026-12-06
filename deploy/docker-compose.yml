@@ -1,7 +1,8 @@
-# Production: Postgres + API/MCP server + dashboard, behind Caddy (automatic HTTPS).
+# Production: Postgres + API/MCP server. nginx on the host provides HTTPS (see nginx.conf).
+# The dashboard (../web) is deployed separately, on Vercel; see README.md.
 #   cp .env.example .env   # edit it
 #   docker compose up -d --build
-# Only ports 80 and 443 are published. Settings come from .env (see .env.example).
+# Nothing is published to the internet: the server listens on 127.0.0.1 only. Settings come from .env.
 name: xgmem
 
 services:
@@ -39,31 +40,8 @@ services:
       XGMEM_CAPTURE_IDLE_MINUTES: ${XGMEM_CAPTURE_IDLE_MINUTES:-30}
       XGMEM_AUTO_APPROVE_CONFIDENCE: ${XGMEM_AUTO_APPROVE_CONFIDENCE:-}
       XGMEM_EMBED_WORKERS: ${XGMEM_EMBED_WORKERS:-}
-
-  web:
-    build: ../web
-    image: xgmem-web
-    restart: unless-stopped
-    depends_on: [server]
-    environment:
-      XGMEM_API_URL: http://server:3000 # internal network; the browser never calls the API
-      XGMEM_PUBLIC_API_URL: https://${XGMEM_API_DOMAIN}
-      XGMEM_WEB_URL: https://${XGMEM_APP_DOMAIN}
-
-  caddy:
-    image: caddy:2
-    restart: unless-stopped
-    depends_on: [server, web]
-    ports: ["80:80", "443:443", "443:443/udp"]
-    environment:
-      XGMEM_APP_DOMAIN: ${XGMEM_APP_DOMAIN}
-      XGMEM_API_DOMAIN: ${XGMEM_API_DOMAIN}
-    volumes:
-      - ./Caddyfile:/etc/caddy/Caddyfile:ro
-      - caddy_data:/data
-      - caddy_config:/config
+    # Localhost only: nginx on this machine terminates TLS and proxies to it (see nginx.conf).
+    ports: ["127.0.0.1:${XGMEM_PORT:-3000}:3000"]
 
 volumes:
   pgdata:
-  caddy_data:
-  caddy_config:
