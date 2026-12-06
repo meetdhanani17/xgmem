@@ -9,7 +9,7 @@ export type Ctx = {
   orgId: string;
   role: "owner" | "admin" | "member";
   tokenId?: string; // the credential used for this request
-  kind?: "api" | "session";
+  kind?: "api" | "session" | "oauth";
 };
 
 /** One transaction with the caller's identity set transaction-locally, so RLS sees it and a

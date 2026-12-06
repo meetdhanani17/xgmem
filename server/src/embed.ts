@@ -132,3 +132,32 @@ export async function embed(text: string, kind: Kind): Promise<string> {
     slot.worker.postMessage({ id, text, kind });
   });
 }
+
+// ---------- chunking ----------
+
+const CHUNK_CHARS = 1200; // ~300 tokens of prose; title + chunk stays well inside MAX_TOKENS
+const OVERLAP = 200; // so a fact split across a boundary is whole in one of the two chunks
+
+/** Overlapping windows of `text`, cut at a line or word break where one is near the end. */
+export function chunk(text: string): string[] {
+  if (text.length <= CHUNK_CHARS + OVERLAP) return [text];
+  const out: string[] = [];
+  for (let start = 0; start < text.length; ) {
+    let end = Math.min(text.length, start + CHUNK_CHARS);
+    if (end < text.length) {
+      const nl = text.lastIndexOf("\n", end);
+      const sp = text.lastIndexOf(" ", end);
+      const cut = nl > start + CHUNK_CHARS * 0.6 ? nl : sp > start + CHUNK_CHARS * 0.6 ? sp : end;
+      end = cut;
+    }
+    out.push(text.slice(start, end));
+    if (end >= text.length) break;
+    start = Math.max(end - OVERLAP, start + 1);
+  }
+  return out;
+}
+
+/** One vector per chunk of a memory, each embedded with the title so it keeps its subject.
+ * [0] goes in memories.embedding, the rest in memory_chunks. */
+export const embedMemory = (title: string, content: string) =>
+  Promise.all(chunk(content).map((c) => embed(`${title}\n${c}`, "passage")));

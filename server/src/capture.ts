@@ -1,8 +1,8 @@
 import { z } from "zod";
 import { audit, type Ctx, pool, tx, withUser } from "./db";
-import { embed } from "./embed";
-import { type Extracted, extractionEnabled, extractionModel, extractMemories } from "./llm";
-import { clean, normalizeRemote, spaces } from "./memories";
+import { embedMemory } from "./embed";
+import { type Extracted, extractionEnabled, extractionModel, extractMemories, RateLimited } from "./llm";
+import { clean, normalizeRemote, spaces, writeChunks } from "./memories";
 import { redact, stripPrivate } from "./redact";
 
 // Automatic capture. Agent plugins post each finished turn of a session here (prompt + final reply,
@@ -16,6 +16,25 @@ const AUTO_APPROVE = () => Number(process.env.XGMEM_AUTO_APPROVE_CONFIDENCE || I
 const DUPLICATE_SIMILARITY = 0.9; // cosine; at or above this an extracted memory is a duplicate
 const MAX_TRANSCRIPT_CHARS = 120_000; // sent to the LLM; the newest part wins
 const MAX_ATTEMPTS = 3;
+/** Extraction calls per minute from this process (LLM providers rate-limit; free models tightly). */
+const PER_MINUTE = () => Number(process.env.XGMEM_EXTRACT_PER_MINUTE) || 10;
+
+// ponytail: per process; with several server instances the provider limit is shared, so divide
+// XGMEM_EXTRACT_PER_MINUTE by the instance count (a 429 still pauses each instance that gets one).
+const recentCalls: number[] = [];
+let pausedUntil = 0;
+
+/** Whether an extraction call may start now: not paused by a 429, and under the per-minute budget. */
+function mayCall() {
+  const now = Date.now();
+  while (recentCalls.length && recentCalls[0] < now - 60_000) recentCalls.shift();
+  return now >= pausedUntil && recentCalls.length < PER_MINUTE();
+}
+/** For tests. */
+export const resetRateLimit = () => {
+  recentCalls.length = 0;
+  pausedUntil = 0;
+};
 
 export const CaptureInput = z.object({
   sessionId: z.string().trim().min(1).max(200),
@@ -66,13 +85,18 @@ export async function capture(ctx: Ctx, input: unknown) {
  * something already in the space. */
 async function saveExtracted(ctx: Ctx, session: { project_id: string | null; agent: string; repo: string | null; session_key: string }, it: Extracted) {
   const { title, content } = clean(it.title, it.content);
-  const vector = await embed(`${title}\n${content}`, "passage");
+  const vectors = await embedMemory(title, content);
+  const vector = vectors[0];
   return withUser(ctx, async (c) => {
     const writable = await spaces(c, ctx, true);
     const project = session.project_id ? writable.find((s) => s.project_id === session.project_id) : undefined;
     // Never the organization space: org memory is curated by admins.
     const space = it.scope === "project" && project ? project : writable.find((s) => s.kind === "personal");
     if (!space) return null;
+    // A personal memory from a session in a repo/project is about that place, unless it is a preference
+    // or the model judged it general (scope "personal"): then it applies everywhere.
+    const here = session.project_id ? `project:${session.project_id}` : session.repo ? `repo:${session.repo}` : null;
+    const context = space.kind === "personal" && it.scope !== "personal" && it.kind !== "preference" ? here : null;
     const dup = await c.query(
       `SELECT 1 - (embedding <=> $1::vector) AS sim FROM memories
         WHERE space_id = $2 AND status IN ('active', 'pending') ORDER BY embedding <=> $1::vector LIMIT 1`,
@@ -84,17 +108,20 @@ async function saveExtracted(ctx: Ctx, session: { project_id: string | null; age
     // The model rates its own confidence; auto-approval trusts that rating (no second check).
     const status = it.confidence >= AUTO_APPROVE() ? "active" : "pending";
     const { rows } = await c.query(
-      `INSERT INTO memories (space_id, title, content, kind, origin, status, source_agent, source_repo, source_session, created_by, embedding)
-       VALUES ($1, $2, $3, $4, 'AGENT_INFERRED', $10, $5, $6, $7, $8, $9) RETURNING id`,
-      [space.id, title, content, it.kind, session.agent, session.repo, session.session_key, ctx.userId, vector, status]
+      `INSERT INTO memories (space_id, title, content, kind, origin, status, source_agent, source_repo, source_session, created_by, embedding, context)
+       VALUES ($1, $2, $3, $4, 'AGENT_INFERRED', $10, $5, $6, $7, $8, $9, $11) RETURNING id`,
+      [space.id, title, content, it.kind, session.agent, session.repo, session.session_key, ctx.userId, vector, status, context]
     );
+    await writeChunks(c, rows[0].id, space.id, vectors);
     await audit(c, ctx, "memory.extract", rows[0].id, { space: space.id, status, confidence: it.confidence });
     return rows[0].id as string;
   });
 }
 
-/** Processes one due session. Returns false when there was nothing to do. */
+/** Processes one due session. Returns false when there was nothing to do, or when the extraction
+ * rate limit says to wait (the worker tries again on its next tick). */
 export async function runOnce(): Promise<boolean> {
+  if (!mayCall()) return false;
   const claim = await pool.query(
     `UPDATE capture_sessions SET status = 'processing', attempts = attempts + 1
       WHERE id = (SELECT id FROM capture_sessions
@@ -118,6 +145,7 @@ export async function runOnce(): Promise<boolean> {
     if (chunks.length && member.rows[0]) {
       const transcript = chunks.map((x) => x.content).join("\n\n").slice(-MAX_TRANSCRIPT_CHARS);
       const ctx: Ctx = { userId: s.user_id, orgId: s.organization_id, role: member.rows[0].role };
+      recentCalls.push(Date.now());
       const items = (await extractMemories(transcript)).filter((x) => x.confidence >= MIN_CONFIDENCE());
       found = items.length;
       for (const it of items) if (await saveExtracted(ctx, s, it)) saved++;
@@ -136,6 +164,17 @@ export async function runOnce(): Promise<boolean> {
       [s.id]
     );
   } catch (e) {
+    if (e instanceof RateLimited) {
+      // Not the session's fault: back in the queue as it was, and the whole worker waits.
+      pausedUntil = Date.now() + e.retryAfterMs;
+      console.warn(`capture: ${e.message}; extraction paused`);
+      await pool.query(
+        `UPDATE capture_sessions SET status = 'open', attempts = attempts - 1, error = $2,
+           next_attempt_at = now() + make_interval(secs => $3) WHERE id = $1`,
+        [s.id, e.message, e.retryAfterMs / 1000]
+      );
+      return false;
+    }
     const failed = s.attempts >= MAX_ATTEMPTS;
     console.error(`capture: session ${s.id} attempt ${s.attempts} failed:`, (e as Error).message);
     // A session that keeps failing is dropped: captured text is not kept around indefinitely.

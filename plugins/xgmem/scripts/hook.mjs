@@ -1,14 +1,35 @@
 #!/usr/bin/env node
-// xgmem hook for Claude Code. Usage: node hook.mjs start|prompt|stop|end  (hook input JSON on stdin)
-// Never blocks the session: any failure exits 0 silently.
+// xgmem hook for coding agents: loads memory into the session and sends turns to the server for
+// memory extraction. One script, three hook dialects:
+//   Claude Code:          node hook.mjs start|prompt|stop|end
+//   Codex:                node hook.mjs --agent codex start|prompt|stop|end
+//   Cursor / Grok Build:  node hook.mjs --agent cursor start|prompt|response|end
+// Hook input JSON comes on stdin. Never blocks the session: any failure exits 0 (Cursor gets "{}").
+//
+// Server and token, first found wins:
+//   Claude Code plugin settings (CLAUDE_PLUGIN_OPTION_SERVER_URL / _API_TOKEN),
+//   XGMEM_URL / XGMEM_TOKEN environment variables,
+//   ~/.xgmem/agent.json {"server_url", "api_token"} (written by setup.mjs).
 import { execFileSync } from "node:child_process";
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 
-const URL_ = (process.env.CLAUDE_PLUGIN_OPTION_SERVER_URL || process.env.XGMEM_URL || "https://api.xgmem.meetdhanani.com").replace(/\/+$/, "");
-const TOKEN = process.env.CLAUDE_PLUGIN_OPTION_API_TOKEN || process.env.XGMEM_TOKEN || "";
-const DATA = join(process.env.CLAUDE_PLUGIN_DATA || join(tmpdir(), "xgmem-plugin"), "turns");
+const args = process.argv.slice(2);
+const agentFlag = args.indexOf("--agent");
+const AGENT = agentFlag >= 0 ? args.splice(agentFlag, 2)[1] : "claude-code";
+const EVENT = args[0];
+
+const saved = (() => {
+  try {
+    return JSON.parse(readFileSync(join(homedir(), ".xgmem", "agent.json"), "utf8"));
+  } catch {
+    return {};
+  }
+})();
+const URL_ = (process.env.CLAUDE_PLUGIN_OPTION_SERVER_URL || process.env.XGMEM_URL || saved.server_url || "https://api.xgmem.meetdhanani.com").replace(/\/+$/, "");
+const TOKEN = process.env.CLAUDE_PLUGIN_OPTION_API_TOKEN || process.env.XGMEM_TOKEN || saved.api_token || "";
+const DATA = join(process.env.CLAUDE_PLUGIN_DATA || process.env.PLUGIN_DATA || join(tmpdir(), "xgmem-plugin"), "turns");
 
 function repoOf(cwd) {
   try {
@@ -20,10 +41,19 @@ function repoOf(cwd) {
   }
 }
 
+/** Project name for work outside git (e.g. a video project): a `.xgmem-project` file in the folder. */
+function projectOf(cwd) {
+  try {
+    return readFileSync(join(cwd, ".xgmem-project"), "utf8").trim().split("\n")[0] || undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 async function api(path, init = {}, ms = 4000) {
   const res = await fetch(URL_ + path, {
     ...init,
-    headers: { authorization: `Bearer ${TOKEN}`, "content-type": "application/json", "x-xgmem-agent": "claude-code" },
+    headers: { authorization: `Bearer ${TOKEN}`, "content-type": "application/json", "x-xgmem-agent": AGENT },
     signal: AbortSignal.timeout(ms),
   });
   if (!res.ok) throw new Error(`${res.status}`);
@@ -33,83 +63,126 @@ async function api(path, init = {}, ms = 4000) {
 /** <private>…</private> never leaves this machine (the server strips it too). */
 const stripPrivate = (t) => t.replace(/<private>[\s\S]*?(?:<\/private>|$)/gi, "[private]");
 
+// ---------- normalizing the dialects ----------
+
+/** {sessionId, cwd, prompt, answer, transcript} from any agent's hook input. */
+function normalize(input) {
+  if (AGENT === "cursor") {
+    return {
+      sessionId: input.conversation_id || input.session_id,
+      cwd: input.workspace_roots?.[0] || input.cwd || process.cwd(),
+      prompt: input.prompt,
+      answer: input.text,
+    };
+  }
+  // Claude Code and Codex share field names.
+  return { sessionId: input.session_id, cwd: input.cwd || process.cwd(), prompt: input.prompt, answer: input.last_assistant_message, transcript: input.transcript_path };
+}
+
+let out = ""; // Cursor reads JSON from stdout; the others read plain text as model context.
+const addContext = (text) => (out += (out ? "\n" : "") + text);
+function flush() {
+  if (AGENT === "cursor") {
+    // Only sessionStart's additional_context reaches the model; other events just need valid JSON.
+    process.stdout.write(JSON.stringify(EVENT === "start" && out ? { additional_context: out } : EVENT === "prompt" ? { continue: true } : {}));
+  } else if (out) {
+    process.stdout.write(out + "\n");
+  }
+}
+
+// ---------- events ----------
+
+const where = (cwd) => {
+  const repo = repoOf(cwd);
+  return { repo, project: repo ? undefined : projectOf(cwd) };
+};
+
 async function context(params) {
   const q = new URLSearchParams(Object.entries(params).filter(([, v]) => v));
   const r = await api(`/v1/context?${q}`);
-  if (r.count) process.stdout.write(r.text + "\n");
+  if (r.count) addContext(r.text);
 }
 
-/** SessionStart: tell Claude the repo (so it needn't run git before every memory call) plus recent memory.
- * A rejected token is reported to the user once per session; an unreachable server stays silent. */
-async function start(input) {
-  const repo = repoOf(input.cwd);
+/** Session start: tell the agent where it is (so it needn't run git before every memory call) plus
+ * recent memory. A rejected token is reported once; an unreachable server stays silent. */
+async function start(s) {
+  const { repo, project } = where(s.cwd);
   let r;
   try {
-    r = await api(`/v1/context?${new URLSearchParams(repo ? { repo } : {})}`);
+    r = await api(`/v1/context?${new URLSearchParams(repo ? { repo } : project ? { project } : {})}`);
   } catch (e) {
-    if (e.message === "401")
-      process.stdout.write(JSON.stringify({ systemMessage: "xgmem: the API token was rejected. Create a new one on the dashboard's Tokens page and update it in the xgmem plugin's settings (/plugin)." }));
+    if (e.message === "401") {
+      const fix = AGENT === "claude-code" ? "update it in the xgmem plugin's settings (/plugin)" : "run the xgmem setup script again with the new token";
+      if (AGENT === "claude-code") process.stdout.write(JSON.stringify({ systemMessage: `xgmem: the API token was rejected. Create a new one on the dashboard's Tokens page and ${fix}.` }));
+      else addContext(`xgmem: the API token was rejected; tell the user to create a new one on the dashboard's Tokens page and ${fix}.`);
+    }
     return;
   }
-  const lines = [];
-  if (repo) lines.push(`xgmem: this repository is ${repo}. Pass it as \`repo\` to search_memory and save_memory.`);
-  if (r.count) lines.push(r.text);
-  if (lines.length) process.stdout.write(lines.join("\n") + "\n");
+  if (repo) addContext(`xgmem: this repository is ${repo}. Pass it as \`repo\` to search_memory and save_memory.`);
+  else if (project) addContext(`xgmem: this folder is xgmem project "${project}". Pass it as \`project\` to search_memory and save_memory.`);
+  if (r.count) addContext(r.text);
 }
 
-const capture = (input, content, end, ms = 10000) =>
+const capture = (s, content, end, ms = 10000) =>
   api("/v1/capture", {
     method: "POST",
-    body: JSON.stringify({ sessionId: input.session_id, agent: "claude-code", repo: repoOf(input.cwd), content: stripPrivate(content), end }),
+    body: JSON.stringify({ sessionId: s.sessionId, agent: AGENT, repo: repoOf(s.cwd), content: stripPrivate(content), end }),
   }, ms);
 
-/** Every assistant text block since the user's last prompt. `last_assistant_message` alone is only
- * the final block, which after tool calls is often a one-line wrap-up. Falls back to it when the
- * transcript can't be read. ponytail: reads the last 2 MB of the transcript; a longer turn loses its start. */
+/** Claude Code: every assistant text block since the user's last prompt (`last_assistant_message`
+ * alone is only the final block, often a one-line wrap-up after tool calls). Other agents' transcripts
+ * aren't a stable format, so they use the final message. ponytail: reads the last 2 MB of the transcript. */
 function turnAnswer(transcriptPath, last) {
   const texts = [];
-  try {
-    const buf = readFileSync(transcriptPath);
-    const lines = buf.subarray(Math.max(0, buf.length - 2_000_000)).toString("utf8").split("\n");
-    for (let i = lines.length - 1; i >= 0; i--) {
-      let o;
-      try { o = JSON.parse(lines[i]); } catch { continue; }
-      if (o.isSidechain || o.isMeta) continue;
-      const c = o.message?.content;
-      if (o.type === "user" && (typeof c === "string" || (Array.isArray(c) && !c.some((b) => b.type === "tool_result")))) break;
-      if (o.type === "assistant" && Array.isArray(c)) for (const b of [...c].reverse()) if (b.type === "text" && b.text.trim()) texts.unshift(b.text.trim());
-    }
-  } catch {}
-  // Async Stop may run before the final block is written to the transcript.
-  if (last.trim() && !texts.some((t) => t.includes(last.trim()))) texts.push(last.trim());
+  if (AGENT === "claude-code" && transcriptPath) {
+    try {
+      const buf = readFileSync(transcriptPath);
+      const lines = buf.subarray(Math.max(0, buf.length - 2_000_000)).toString("utf8").split("\n");
+      for (let i = lines.length - 1; i >= 0; i--) {
+        let o;
+        try { o = JSON.parse(lines[i]); } catch { continue; }
+        if (o.isSidechain || o.isMeta) continue;
+        const c = o.message?.content;
+        if (o.type === "user" && (typeof c === "string" || (Array.isArray(c) && !c.some((b) => b.type === "tool_result")))) break;
+        if (o.type === "assistant" && Array.isArray(c)) for (const b of [...c].reverse()) if (b.type === "text" && b.text.trim()) texts.unshift(b.text.trim());
+      }
+    } catch {}
+  }
+  // An async Stop may run before the final block is written to the transcript.
+  if (last?.trim() && !texts.some((t) => t.includes(last.trim()))) texts.push(last.trim());
   return texts.join("\n\n").slice(0, 100_000);
 }
 
-const promptFile = (id) => join(DATA, `${String(id).replace(/[^\w-]/g, "_")}.txt`);
+const promptFile = (id) => join(DATA, `${AGENT}-${String(id).replace(/[^\w-]/g, "_")}.txt`);
 
-async function run(event, input) {
-  if (!URL_ || !TOKEN || !input.session_id) return;
-  const file = promptFile(input.session_id);
-  if (event === "start") return start(input);
-  if (event === "prompt") {
+async function run(input) {
+  const s = normalize(input);
+  if (!URL_ || !TOKEN || !s.sessionId) return;
+  const file = promptFile(s.sessionId);
+  if (EVENT === "start") return start(s);
+  if (EVENT === "prompt") {
     mkdirSync(DATA, { recursive: true });
-    writeFileSync(file, input.prompt ?? "");
-    // Only search for prompts with something to search for.
-    if ((input.prompt ?? "").trim().length >= 12) return context({ repo: repoOf(input.cwd), q: stripPrivate(input.prompt).slice(0, 500), limit: "5" });
+    writeFileSync(file, s.prompt ?? "");
+    // Per-prompt memory (Cursor can't take context here). Only for prompts with something to search for.
+    if (AGENT !== "cursor" && (s.prompt ?? "").trim().length >= 12) {
+      const { repo, project } = where(s.cwd);
+      return context({ repo, project, q: stripPrivate(s.prompt).slice(0, 500), limit: "5" });
+    }
     return;
   }
-  if (event === "stop") {
+  if (EVENT === "stop" || EVENT === "response") {
     let prompt = "";
     try { prompt = readFileSync(file, "utf8"); } catch {}
-    const answer = turnAnswer(input.transcript_path, input.last_assistant_message ?? "");
+    const answer = turnAnswer(s.transcript, s.answer ?? "");
     if (!prompt.trim() && !answer.trim()) return;
-    await capture(input, `USER: ${prompt}\n\nASSISTANT: ${answer}`, false);
+    await capture(s, `USER: ${prompt}\n\nASSISTANT: ${answer}`, false);
     rmSync(file, { force: true });
     return;
   }
-  if (event === "end") {
+  if (EVENT === "end") {
     rmSync(file, { force: true });
-    return capture(input, "", true, 4000); // the SessionEnd hook is killed after 5 s
+    // Session-end hooks are killed quickly (Claude Code 5 s, Codex 3 s).
+    return capture(s, "", true, AGENT === "codex" ? 2500 : 4000);
   }
 }
 
@@ -119,8 +192,9 @@ async function run(event, input) {
   process.stdin.on("data", (d) => (raw += d));
   process.stdin.on("end", async () => {
     try {
-      await run(process.argv[2], JSON.parse(raw || "{}"));
+      await run(JSON.parse(raw || "{}"));
     } catch {}
+    flush();
     process.exit(0);
   });
 }

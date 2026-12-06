@@ -24,13 +24,14 @@ export async function issueToken(c: PoolClient, orgId: string, userId: string, t
   return { id: rows[0].id as string, token, expiresAt: rows[0].expires_at as Date | null };
 }
 
-/** Resolves an `api` or `session` credential. Invites never authenticate API calls. */
+/** Resolves an `api`, `session` or `oauth` (access) credential. Invites and refresh tokens never
+ * authenticate API calls; AuthGuard limits `oauth` to /mcp. */
 export async function authenticate(token: string): Promise<Ctx | null> {
   const { rows } = await pool.query(
     `SELECT t.id, t.kind, t.user_id, t.organization_id, om.role, t.last_used_at > now() - interval '5 minutes' AS fresh
        FROM api_tokens t
        JOIN organization_members om ON om.organization_id = t.organization_id AND om.user_id = t.user_id
-      WHERE t.token_hash = $1 AND t.revoked_at IS NULL AND t.kind IN ('api', 'session')
+      WHERE t.token_hash = $1 AND t.revoked_at IS NULL AND t.kind IN ('api', 'session', 'oauth')
         AND (t.expires_at IS NULL OR t.expires_at > now())`,
     [hash(token)]
   );

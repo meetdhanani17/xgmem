@@ -32,14 +32,20 @@ import type { Ctx } from "./db";
 import { toHttp } from "./errors";
 import { mcpServer } from "./mcp";
 import * as mem from "./memories";
+import * as oauth from "./oauth";
 
 class AuthGuard implements CanActivate {
   async canActivate(ec: ExecutionContext) {
-    const req = ec.switchToHttp().getRequest();
+    const req = ec.switchToHttp().getRequest<Request>();
+    const mcp = req.path === "/mcp" || req.path.startsWith("/mcp/");
+    // MCP clients discover the OAuth server from this header on a 401 (MCP authorization spec).
+    if (mcp)
+      ec.switchToHttp().getResponse<Response>().setHeader("WWW-Authenticate", `Bearer resource_metadata="${oauth.issuer(req)}/.well-known/oauth-protected-resource"`);
     const token = /^Bearer (\S+)$/.exec(req.headers.authorization ?? "")?.[1];
     const ctx = token && (await admin.authenticate(token));
-    if (!ctx) throw new UnauthorizedException("Missing or invalid API token");
-    req.ctx = ctx;
+    // An OAuth access token was granted to an app for memory over MCP, not for the rest of the API.
+    if (!ctx || (ctx.kind === "oauth" && !mcp)) throw new UnauthorizedException("Missing or invalid API token");
+    (req as Request & { ctx: Ctx }).ctx = ctx;
     return true;
   }
 }
@@ -62,6 +68,39 @@ class AuthController {
   @Post("forgot") @HttpCode(202) forgot(@Body() b: unknown) { return auth.forgotPassword(b); }
   @Get("invite/:token") invite(@Param("token") t: string) { return auth.inviteInfo(t); }
   @Post("invite") @HttpCode(200) accept(@Body() b: unknown) { return auth.acceptInvite(b); }
+}
+
+/** OAuth for MCP clients that can't take a pasted token (ChatGPT, grok.com, Claude.ai). */
+@Controller()
+class OAuthController {
+  @Get([".well-known/oauth-protected-resource", ".well-known/oauth-protected-resource/mcp"])
+  resource(@Req() req: Request) { return oauth.protectedResource(req); }
+  @Get([".well-known/oauth-authorization-server", ".well-known/oauth-authorization-server/mcp", ".well-known/openid-configuration"])
+  server(@Req() req: Request) { return oauth.authorizationServer(req); }
+
+  @Post("oauth/register") @HttpCode(201) register(@Body() b: unknown, @Res() res: Response) {
+    return oauthReply(res, () => oauth.register(b), 201);
+  }
+  @Get("oauth/authorize") async authorize(@Req() req: Request, @Query() q: Record<string, string>, @Res() res: Response) {
+    const r = await oauth.authorize(req, q);
+    if ("redirect" in r) return res.redirect(302, r.redirect);
+    res.status(400).type("text/plain").send(`This app's sign-in request is invalid: ${r.error}`);
+  }
+  @Post("oauth/token") @HttpCode(200) token(@Req() req: Request, @Body() b: Record<string, string>, @Res() res: Response) {
+    return oauthReply(res, () => oauth.token(req, b ?? {}), 200);
+  }
+}
+
+/** RFC 6749 error bodies for the token and registration endpoints; never cached. */
+async function oauthReply(res: Response, fn: () => Promise<unknown>, status: number) {
+  res.setHeader("Cache-Control", "no-store");
+  try {
+    res.status(status).json(await fn());
+  } catch (e) {
+    if (e instanceof oauth.OAuthError) return void res.status(e.status).json({ error: e.error, error_description: e.description });
+    const [code, message] = toHttp(e);
+    res.status(code).json({ error: "server_error", error_description: message });
+  }
 }
 
 @Controller("v1")
@@ -93,6 +132,13 @@ class MemoryController {
   @Get("memories/:id") get(@Caller() c: Ctx, @Param("id") id: string) { return mem.get(c, id); }
   @Put("memories/:id") update(@Caller() c: Ctx, @Param("id") id: string, @Body() b: unknown) { return mem.update(c, id, b); }
   @Delete("memories/:id") forget(@Caller() c: Ctx, @Param("id") id: string) { return mem.forget(c, id); }
+
+  // Dashboard: OAuth consent and connected apps.
+  @Get("oauth/requests/:id") oauthRequest(@Caller() c: Ctx, @Param("id") id: string) { return oauth.describe(c, id); }
+  @Post("oauth/requests/:id/approve") @HttpCode(200) oauthApprove(@Caller() c: Ctx, @Param("id") id: string) { return oauth.decide(c, id, true); }
+  @Post("oauth/requests/:id/deny") @HttpCode(200) oauthDeny(@Caller() c: Ctx, @Param("id") id: string) { return oauth.decide(c, id, false); }
+  @Get("oauth/apps") oauthApps(@Caller() c: Ctx) { return oauth.grants(c); }
+  @Delete("oauth/apps/:id") oauthRevoke(@Caller() c: Ctx, @Param("id") id: string) { return oauth.revokeGrant(c, id); }
 
   @Get("tokens") tokens(@Caller() c: Ctx) { return admin.listTokens(c); }
   @Post("tokens") createToken(@Caller() c: Ctx, @Body() b: unknown) { return admin.createToken(c, b); }
@@ -154,7 +200,7 @@ class ErrorFilter implements ExceptionFilter {
 }
 
 @Module({
-  controllers: [HealthController, AuthController, MemoryController, AdminController, McpController],
+  controllers: [HealthController, AuthController, OAuthController, MemoryController, AdminController, McpController],
   providers: [{ provide: APP_FILTER, useClass: ErrorFilter }],
 })
 class AppModule {}
@@ -162,6 +208,9 @@ class AppModule {}
 export async function createApp() {
   const app = await NestFactory.create<NestExpressApplication>(AppModule, { logger: ["error", "warn"], bodyParser: false });
   app.useBodyParser("json", { limit: "1mb" }); // capture chunks are capped at 200k characters
+  app.useBodyParser("urlencoded", { extended: false, limit: "16kb" }); // OAuth token requests are form-encoded
+  // Browser-based MCP clients read discovery documents and call the token endpoint cross-origin.
+  app.enableCors({ origin: true, methods: ["GET", "POST"], allowedHeaders: ["authorization", "content-type", "mcp-protocol-version"], exposedHeaders: ["WWW-Authenticate"] });
   app.enableShutdownHooks();
   return app;
 }

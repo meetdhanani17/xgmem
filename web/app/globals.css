@@ -50,7 +50,7 @@ p { margin: 0 0 8px; }
   display: flex; flex-direction: column; gap: 18px;
 }
 .brand { display: flex; align-items: center; gap: 9px; font-weight: 600; font-size: 16px; letter-spacing: -0.01em; color: var(--text); }
-.brand::before { content: ""; width: 14px; height: 14px; background: var(--accent); flex: none; }
+.brand::before { content: ""; width: 22px; height: 22px; background: url("/logo.svg") center / contain no-repeat; flex: none; }
 .side > .muted { font-family: var(--mono); font-size: 12px; letter-spacing: 0.04em; text-transform: uppercase; }
 .nav { display: flex; flex-direction: column; gap: 1px; }
 .nav a {
@@ -65,7 +65,18 @@ main { padding: 40px 48px 64px; max-width: 1080px; width: 100%; }
 .auth { min-height: 100vh; display: grid; place-items: center; padding: 24px; background: var(--subtle); }
 .auth .card { width: min(420px, 100%); padding: 32px; }
 .auth h1 { font-size: 30px; }
-.auth h1::before { content: ""; display: block; width: 18px; height: 18px; background: var(--accent); margin-bottom: 20px; }
+.auth h1::before { content: ""; display: block; width: 36px; height: 36px; background: url("/logo.svg") center / contain no-repeat; margin-bottom: 18px; }
+.auth.split { grid-template-columns: minmax(0, 400px) minmax(0, 760px); place-content: center; align-items: center; gap: 48px; }
+.field { display: flex; flex-direction: column; gap: 6px; }
+.field-head { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; }
+.field-head a { font-weight: 400; }
+.story h2 { font-family: var(--serif); font-size: 24px; font-weight: 400; color: var(--text); margin: 0 0 16px; }
+.story canvas { display: block; width: 100%; height: auto; }
+.story-caption { font-family: var(--mono); font-size: 13px; color: var(--muted); margin: 12px 0 0; min-height: 2.6em; }
+@media (max-width: 1100px) {
+  .auth.split { grid-template-columns: minmax(0, 420px); }
+  .auth.split .story { display: none; }
+}
 
 /* panels: white, hairline border, square */
 .card { background: var(--bg); border: 1px solid var(--line); padding: 20px 22px; margin-bottom: 20px; }

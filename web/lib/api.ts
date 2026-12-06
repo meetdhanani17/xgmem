@@ -22,11 +22,13 @@ export class ApiError extends Error {
   }
 }
 
-type Init = { method?: string; body?: unknown; anonymous?: boolean };
+/** `next`: a path on this site to return to after signing in, when the session is missing or expired. */
+type Init = { method?: string; body?: unknown; anonymous?: boolean; next?: string };
 
 export async function api<T = any>(path: string, init: Init = {}): Promise<T> {
   const session = init.anonymous ? undefined : (await cookies()).get(COOKIE)?.value;
-  if (!init.anonymous && !session) redirect("/login");
+  const login = (extra = "") => `/login?${new URLSearchParams({ ...(extra ? { expired: "1" } : {}), ...(init.next ? { next: init.next } : {}) })}`;
+  if (!init.anonymous && !session) redirect(login());
   const res = await fetch(API + path, {
     method: init.method ?? "GET",
     headers: { "content-type": "application/json", ...(session ? { authorization: `Bearer ${session}` } : {}) },
@@ -34,7 +36,7 @@ export async function api<T = any>(path: string, init: Init = {}): Promise<T> {
     cache: "no-store",
   });
   const data = await res.json().catch(() => null);
-  if (res.status === 401 && !init.anonymous) redirect("/login?expired=1");
+  if (res.status === 401 && !init.anonymous) redirect(login("expired"));
   if (!res.ok) throw new ApiError(res.status, Array.isArray(data?.message) ? data.message.join("; ") : (data?.message ?? res.statusText));
   return data as T;
 }
