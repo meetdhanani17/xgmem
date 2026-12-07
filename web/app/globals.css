@@ -61,7 +61,7 @@ p { margin: 0 0 8px; }
 .nav a[aria-current="page"] { color: var(--text); font-weight: 500; border-left-color: var(--accent); }
 .nav .label { font-family: var(--mono); font-size: 11px; letter-spacing: 0.08em; text-transform: uppercase; color: var(--muted); margin: 18px 0 4px; }
 .side .foot { margin-top: auto; display: flex; flex-direction: column; gap: 10px; padding-top: 16px; border-top: 1px solid var(--line); }
-main { padding: 40px 48px 64px; max-width: 1080px; width: 100%; }
+main { padding: 40px 48px 64px; max-width: 1080px; width: 100%; min-width: 0; }
 .auth { min-height: 100vh; display: grid; place-items: center; padding: 24px; background: var(--subtle); }
 .auth .card { width: min(420px, 100%); padding: 32px; }
 .auth h1 { font-size: 30px; }
@@ -132,6 +132,7 @@ fieldset:disabled button { opacity: 0.6; cursor: wait; }
 .copy { margin-top: 12px; border: 1px solid var(--line); background: var(--subtle); }
 .copy-head { display: flex; justify-content: space-between; align-items: center; padding: 7px 12px; font-family: var(--mono); font-size: 11px; letter-spacing: 0.06em; text-transform: uppercase; color: var(--muted); border-bottom: 1px solid var(--line); background: var(--bg); }
 pre, code { font-family: var(--mono); }
+.copy pre { max-height: 340px; overflow-y: auto; word-break: normal; overflow-wrap: anywhere; }
 pre { margin: 0; padding: 12px; overflow-x: auto; font-size: 13px; line-height: 1.55; white-space: pre-wrap; word-break: break-all; color: var(--text); }
 
 /* tables and lists */
@@ -176,3 +177,14 @@ tr:last-child td { border-bottom: 0; }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { transition: none !important; }
 }
+
+/* connect page: one tab per agent or app */
+.tabs { display: flex; gap: 18px; overflow-x: auto; white-space: nowrap; scrollbar-width: thin; border-bottom: 1px solid var(--line); margin: 16px 0 14px; }
+.tab {
+  background: none; border: 0; border-bottom: 2px solid transparent; margin-bottom: -1px; padding: 8px 0; height: auto; box-shadow: none;
+  font: inherit; font-size: 14px; font-weight: 400; color: var(--muted); cursor: pointer; transition: color var(--ease), border-color var(--ease);
+}
+.tab:hover { color: var(--text); background: none; }
+.tab.on, .tab.on:hover { color: var(--text); font-weight: 500; border-bottom-color: var(--accent); background: none; }
+.steps { margin: 10px 0 0; padding-left: 20px; font-size: 14px; }
+.steps li { margin-bottom: 6px; }

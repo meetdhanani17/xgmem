@@ -51,6 +51,12 @@ Codex, Cursor or Grok Build, after installing xgmem for it) and paste this once.
 repo as an xgmem project, adds the rules and saves the first memories. It's safe to paste again,
 because steps that are already done get skipped.
 
+The dashboard has ready-made prompts too. Each new API token (API tokens page) comes with a version
+that also installs the plugin or hooks for the agent it's pasted into, so one paste and one restart
+do everything. The **Connect** page has a prompt per tool (Claude Code, Codex, Cursor / Grok Build,
+VS Code, other MCP clients) that connects with sign-in (OAuth) instead of a token, plus connector
+steps and instructions for ChatGPT, Claude.ai and grok.com.
+
 ```md
 Set up xgmem (team memory over MCP) for this project. Skip any step that's already done, and don't ask me questions unless a step fails.
 

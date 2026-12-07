@@ -26,6 +26,7 @@ export default async function AppLayout({ children }: { children: React.ReactNod
           <NavLink href="/memories">Memories</NavLink>
           <NavLink href="/inbox">Inbox</NavLink>
           <NavLink href="/projects">Projects</NavLink>
+          <NavLink href="/connect">Connect</NavLink>
           <NavLink href="/tokens">API tokens</NavLink>
           {isAdmin(me) && (
             <>

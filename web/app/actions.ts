@@ -11,6 +11,7 @@ import {
   setSession,
   webOrigin,
 } from "@/lib/api";
+import { setupPrompt } from "@/lib/setupPrompt";
 
 export type State = {
   error?: string;
@@ -226,6 +227,11 @@ export async function createToken(_: State, f: FormData) {
       ok: "Token created. Copy it now: it is not shown again.",
       secret: { label: "API token", value: t.token },
       snippets: [
+        {
+          label:
+            "Setup prompt: paste into Claude Code, Codex, Cursor or Grok Build, opened in your project. It installs xgmem, adds the memory rules and saves the first memories (or use the commands below)",
+          code: setupPrompt({ server: publicApiUrl(), token: t.token }),
+        },
         {
           label:
             "Claude Code plugin (MCP tools + automatic session capture; use instead of the line below)",

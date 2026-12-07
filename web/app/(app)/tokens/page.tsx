@@ -1,6 +1,7 @@
 import { createToken, revokeApp, revokeToken } from "@/app/actions";
+import Link from "next/link";
 import { Form } from "@/components/Form";
-import { api, publicApiUrl } from "@/lib/api";
+import { api } from "@/lib/api";
 
 type Token = { id: string; name: string; created_at: string; last_used_at: string | null };
 type App = { id: string; name: string; connected_at: string; last_used_at: string | null };
@@ -11,14 +12,15 @@ export default async function TokensPage() {
     <>
       <h1>API tokens</h1>
       <div className="card">
-        <h2>Connect an agent</h2>
+        <h2>Create a token</h2>
         <p className="muted">
-          Create one token per machine or agent. Claude Code, Codex and Cursor connect to <code>{publicApiUrl()}/mcp</code> with it and
-          act as you: they see exactly what you can see.
+          A token gives an agent the full setup: the Claude Code plugin or the Codex and Cursor hooks, which load memory at session start
+          and capture every session automatically, on top of the memory tools. Create one per machine; agents using it act as you and
+          see exactly what you can see.
         </p>
         <p className="muted">
-          ChatGPT, grok.com and Claude.ai don't take a token: add <code>{publicApiUrl()}/mcp</code> as a custom connector there and sign in
-          when asked. Connected apps are listed below.
+          Only need the memory tools, or using ChatGPT, Claude.ai or grok.com? <Link href="/connect">Connect</Link> signs in without a
+          token. Apps connected that way are listed below.
         </p>
         <Form action={createToken}>
           <div className="row">
@@ -29,6 +31,11 @@ export default async function TokensPage() {
             <button type="submit">Create token</button>
           </div>
         </Form>
+        <p className="muted small">
+          The new token comes with a setup prompt: paste it into your agent, opened in a project, and it installs xgmem, adds the memory
+          rules and saves the project's first memories. For more projects on the same machine, use the prompts on{" "}
+          <Link href="/connect">Connect</Link>.
+        </p>
       </div>
       <div className="card">
         <h2>Your tokens</h2>
