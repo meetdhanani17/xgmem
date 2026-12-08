@@ -19,9 +19,21 @@ const REFRESH_TTL_DAYS = 30; // refresh tokens rotate on every use
 const REQUEST_TTL_MIN = 10; // from /authorize to the code being redeemed
 export const SCOPE = "memory";
 
+/** XGMEM_PUBLIC_URL as an origin. A value without a scheme ("api.example.com") gets https://, since
+ *  MCP clients reject discovery metadata whose resource / issuer isn't an absolute URL. */
+const PUBLIC_URL = (() => {
+  const raw = process.env.XGMEM_PUBLIC_URL?.trim();
+  if (!raw) return null;
+  const url = new URL(/^https?:\/\//i.test(raw) ? raw : `https://${raw}`);
+  const web = process.env.XGMEM_WEB_URL ? new URL(process.env.XGMEM_WEB_URL).host : null;
+  if (url.host === web)
+    console.warn(`XGMEM_PUBLIC_URL (${url.host}) is the dashboard's address; it must be this API's public address`);
+  return `${url.origin}${url.pathname.replace(/\/+$/, "")}`;
+})();
+
 /** This API's public origin, e.g. https://api.xgmem.meetdhanani.com. Set XGMEM_PUBLIC_URL behind a proxy. */
 export function issuer(req: Request) {
-  if (process.env.XGMEM_PUBLIC_URL) return process.env.XGMEM_PUBLIC_URL.replace(/\/+$/, "");
+  if (PUBLIC_URL) return PUBLIC_URL;
   const proto = (req.header("x-forwarded-proto") ?? req.protocol).split(",")[0].trim();
   return `${proto}://${req.header("x-forwarded-host") ?? req.header("host")}`;
 }
