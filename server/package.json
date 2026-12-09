@@ -13,7 +13,8 @@
     "migrate": "node dist/migrate.js",
     "bootstrap": "node dist/bootstrap.js",
     "test": "npm run build && node --test --test-concurrency=1 test/*.test.mjs",
-    "engine:fetch": "node scripts/fetch-engine.mjs"
+    "engine:fetch": "node scripts/fetch-engine.mjs",
+    "engine:build": "node scripts/build-engine.mjs"
   },
   "dependencies": {
     "@huggingface/tokenizers": "^0.2.0",
