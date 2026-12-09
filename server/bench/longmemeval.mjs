@@ -9,6 +9,9 @@
 //     node bench/longmemeval.mjs <longmemeval_s_cleaned.json> <results.jsonl> [sample]
 // Appends one line per question and skips ids already in results.jsonl (resumable). The sample is
 // stratified by question type. XGMEM_MIN_SIMILARITY=-1 disables the relevance floor for comparison.
+// With the knowledge graph on (XGMEM_FALKORDB_URL and the engine installed), each question's sessions
+// also go through the graph worker and /v1/knowledge/search is scored the same way ("graph": sessions
+// of its passages and claim sources, in rank order).
 import fs from "node:fs";
 import { createRequire } from "node:module";
 
@@ -20,6 +23,10 @@ require("reflect-metadata");
 const { createApp } = require("../dist/app.js");
 const { migrate, pool } = require("../dist/db.js");
 const { bootstrap } = require("../dist/admin.js");
+const { graphEnabled } = require("../dist/knowledge/graph.js");
+const { runKnowledgeOnce } = require("../dist/knowledge/worker.js");
+const GRAPH = graphEnabled();
+console.log(`knowledge graph: ${GRAPH ? "on" : "off"}`);
 
 const all = JSON.parse(fs.readFileSync(dataFile, "utf8"));
 let questions = all;
@@ -87,6 +94,17 @@ for (const q of todo) {
   const hits = await api("GET", `/v1/memories/search?q=${encodeURIComponent(q.question)}&project=${encodeURIComponent(project)}&scope=project&limit=10`);
   const t2 = Date.now();
   const ranked = hits.map((h) => h.title.match(/^Session (\S+) \(/)[1]);
+  let graph = null;
+  if (GRAPH) {
+    const g0 = Date.now();
+    while (await runKnowledgeOnce()) {}
+    const g1 = Date.now();
+    const kg = await api("GET", `/v1/knowledge/search?q=${encodeURIComponent(q.question)}&project=${encodeURIComponent(project)}&scope=project&limit=30`);
+    const g2 = Date.now();
+    const titles = [...kg.claims.flatMap((c) => c.sources.map((x) => x.title)), ...kg.passages.map((p) => p.title)];
+    const sessions = [...new Set(titles.map((t) => t.match(/^Session (\S+) \(/)?.[1]).filter(Boolean))];
+    graph = { ranked: sessions, claims: kg.claims.length, mode: kg.mode, ingestMs: g1 - g0, searchMs: g2 - g1 };
+  }
   const abs = q.question_id.endsWith("_abs");
   const row = {
     id: q.question_id,
@@ -94,6 +112,7 @@ for (const q of todo) {
     returned: ranked.length,
     truncated,
     ...(abs ? {} : { s: score(ranked, q.answer_session_ids) }),
+    ...(graph ? { graph: { ...graph, ...(abs ? {} : { s: score(graph.ranked, q.answer_session_ids) }) } } : {}),
     ranked,
     gold: q.answer_session_ids,
     saveMs: t1 - t0,
@@ -102,7 +121,8 @@ for (const q of todo) {
   fs.appendFileSync(outFile, JSON.stringify(row) + "\n");
   n++;
   const eta = (((Date.now() - started) / n) * (todo.length - n)) / 60000;
-  console.log(`${n}/${todo.length} ${q.question_id} ${row.type} returned=${row.returned} any@5=${row.s?.["any@5"] ?? "-"} search ${row.searchMs}ms ~${eta.toFixed(0)} min left`);
+  const gl = graph ? ` | graph any@5=${row.graph.s?.["any@5"] ?? "-"} ingest ${graph.ingestMs}ms search ${graph.searchMs}ms` : "";
+  console.log(`${n}/${todo.length} ${q.question_id} ${row.type} returned=${row.returned} any@5=${row.s?.["any@5"] ?? "-"} search ${row.searchMs}ms${gl} ~${eta.toFixed(0)} min left`);
 }
 
 const rows = fs.readFileSync(outFile, "utf8").split("\n").filter(Boolean).map((l) => JSON.parse(l));
@@ -112,6 +132,17 @@ const table = {};
 for (const [g, rs] of Object.entries({ overall: scored, ...Object.groupBy(scored, (r) => r.type) }))
   table[g] = { n: rs.length, "any@5": avg(rs, "any@5"), "all@5": avg(rs, "all@5"), "any@10": avg(rs, "any@10"), "ndcg@10": avg(rs, "ndcg@10"), "returned nothing": rs.filter((r) => !r.returned).length };
 console.table(table);
+const graphRows = scored.filter((r) => r.graph?.s);
+if (graphRows.length) {
+  const gavg = (rs, m) => ((100 * rs.reduce((a, r) => a + r.graph.s[m], 0)) / rs.length).toFixed(1);
+  const gt = {};
+  for (const [g, rs] of Object.entries({ overall: graphRows, ...Object.groupBy(graphRows, (r) => r.type) }))
+    gt[g] = { n: rs.length, "any@5": gavg(rs, "any@5"), "all@5": gavg(rs, "all@5"), "any@10": gavg(rs, "any@10"), "ndcg@10": gavg(rs, "ndcg@10") };
+  console.log("knowledge graph search:");
+  console.table(gt);
+  const gms = graphRows.map((r) => r.graph.searchMs).sort((a, b) => a - b);
+  console.log(`graph search latency median ${gms[gms.length >> 1]} ms, p95 ${gms[Math.floor(gms.length * 0.95)]} ms`);
+}
 const absRows = rows.filter((r) => !r.s);
 if (absRows.length) console.log(`abstention questions: ${absRows.length}, avg results returned ${(absRows.reduce((a, r) => a + r.returned, 0) / absRows.length).toFixed(1)}`);
 const ms = rows.map((r) => r.searchMs).sort((a, b) => a - b);
