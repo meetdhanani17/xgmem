@@ -11,7 +11,8 @@
 // stratified by question type. XGMEM_MIN_SIMILARITY=-1 disables the relevance floor for comparison.
 // With the knowledge graph on (XGMEM_FALKORDB_URL and the engine installed), each question's sessions
 // also go through the graph worker and /v1/knowledge/search is scored the same way ("graph": sessions
-// of its passages and claim sources, in rank order).
+// of its passages and claim sources, in rank order). LME_DROP_GRAPHS=1 drops each question's graph
+// once it is scored, so FalkorDB memory stays flat over a full run (scores are unaffected).
 import fs from "node:fs";
 import { createRequire } from "node:module";
 
@@ -25,6 +26,8 @@ const { migrate, pool } = require("../dist/db.js");
 const { bootstrap } = require("../dist/admin.js");
 const { graphEnabled } = require("../dist/knowledge/graph.js");
 const { runKnowledgeOnce } = require("../dist/knowledge/worker.js");
+const { dropGraph } = require("../dist/knowledge/graph.js");
+const DROP_GRAPHS = process.env.LME_DROP_GRAPHS === "1";
 const GRAPH = graphEnabled();
 console.log(`knowledge graph: ${GRAPH ? "on" : "off"}`);
 
@@ -104,6 +107,10 @@ for (const q of todo) {
     const titles = [...kg.claims.flatMap((c) => c.sources.map((x) => x.title)), ...kg.passages.map((p) => p.title)];
     const sessions = [...new Set(titles.map((t) => t.match(/^Session (\S+) \(/)?.[1]).filter(Boolean))];
     graph = { ranked: sessions, claims: kg.claims.length, mode: kg.mode, ingestMs: g1 - g0, searchMs: g2 - g1 };
+    if (DROP_GRAPHS) {
+      const parts = await pool.query("SELECT graph_name FROM kg_partitions WHERE space_id = ANY($1::uuid[])", [Object.keys(kg.revisions)]);
+      for (const p of parts.rows) await dropGraph(p.graph_name);
+    }
   }
   const abs = q.question_id.endsWith("_abs");
   const row = {
