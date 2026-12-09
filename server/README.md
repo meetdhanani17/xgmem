@@ -182,7 +182,8 @@ claude plugin install xgmem@xgmem --config server_url=https://xgmem.example.com 
 
 Needs FalkorDB (the `falkordb` service in `docker compose`) and the **knowledge engine**, a separate
 compiled component (memory extractor, reconciliation, ranking) that is not in this repository: put
-its `.node` build in [`server/engine/`](engine/README.md) or set `XGMEM_ENGINE`. Without either, or
+its `.node` build in [`server/engine/`](engine/README.md) (`npm run engine:fetch` downloads the release
+build) or set `XGMEM_ENGINE`. Without either, or
 with `XGMEM_FALKORDB_URL=` (empty), the graph is off and everything else works as before. Memories
 stay the primary record. The graph turns them
 into knowledge that can be reconciled: what is true now, what changed and when, which sources say so,

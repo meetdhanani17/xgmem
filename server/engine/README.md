@@ -9,7 +9,15 @@ server/engine/xgmem-engine.linux-x64-gnu.node    # Linux x64, glibc (the Docker 
 server/engine/xgmem-engine.darwin-arm64.node     # macOS on Apple silicon
 ```
 
-or set `XGMEM_ENGINE=/path/to/the.node`. `.node` files here are git-ignored; the Docker build
+or set `XGMEM_ENGINE=/path/to/the.node`. To download the release build for this platform:
+
+```bash
+GITHUB_TOKEN=<token that can read the engine repo> npm run engine:fetch            # latest
+GITHUB_TOKEN=<token that can read the engine repo> npm run engine:fetch -- v0.1.0  # a given tag
+```
+
+`XGMEM_ENGINE_REPO` overrides the repository (default `xgmemai/memory-extract-engine`). Run it
+before `docker build` / `docker compose build`: the image copies this folder. `.node` files here are git-ignored; the Docker build
 copies this folder into the image.
 
 Without the engine, the server runs normally with the knowledge graph off (memories, search and
