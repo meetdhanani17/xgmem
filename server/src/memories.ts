@@ -3,6 +3,7 @@ import type { PoolClient } from "pg";
 import { z } from "zod";
 import { audit, type Ctx, withUser } from "./db";
 import { embed, embedMemory } from "./embed";
+import { recordForget, recordMemory } from "./knowledge/ledger";
 import { redact, stripPrivate } from "./redact";
 
 const KINDS = ["note", "decision", "convention", "preference", "fact", "gotcha"] as const;
@@ -10,7 +11,7 @@ const id = z.uuid();
 
 // Where the agent is working. `repo` is a git remote URL; the server maps it to a project.
 // Neither is trusted: membership of the resolved project is always checked.
-const Where = z.object({
+export const Where = z.object({
   project: z.string().max(200).optional().describe("Project name or id."),
   repo: z
     .string()
@@ -59,8 +60,8 @@ export const UpdateInput = z
   })
   .refine((a) => a.title || a.content || a.kind, "Give at least one of title, content, kind");
 
-type Space = { id: string; kind: "personal" | "organization" | "project"; project_id: string | null; project: string | null };
-const label = (s: Space) => (s.kind === "project" ? `project:${s.project}` : s.kind);
+export type Space = { id: string; kind: "personal" | "organization" | "project"; project_id: string | null; project: string | null };
+export const label = (s: Space) => (s.kind === "project" ? `project:${s.project}` : s.kind);
 
 /** github.com/org/repo from https, ssh and scp-style remotes, with credentials, port and .git dropped. */
 export const normalizeRemote = (r: string) =>
@@ -111,7 +112,7 @@ export async function repoRegistered(ctx: Ctx, repo: string) {
   return withUser(ctx, async (c) => (await projectOfRepo(c, ctx, repo)) !== null);
 }
 
-async function resolveProject(c: PoolClient, ctx: Ctx, w: z.infer<typeof Where>): Promise<string | null> {
+export async function resolveProject(c: PoolClient, ctx: Ctx, w: z.infer<typeof Where>): Promise<string | null> {
   if (w.repo) {
     const id = await projectOfRepo(c, ctx, w.repo);
     if (id) return id;
@@ -126,7 +127,7 @@ async function resolveProject(c: PoolClient, ctx: Ctx, w: z.infer<typeof Where>)
 }
 
 /** Context keys of where the agent is working: personal memories tied to any of them are in scope. */
-async function locationKeys(c: PoolClient, w: z.infer<typeof Where>, projectId: string | null): Promise<string[]> {
+export async function locationKeys(c: PoolClient, w: z.infer<typeof Where>, projectId: string | null): Promise<string[]> {
   const keys: string[] = [];
   if (w.repo) keys.push(`repo:${normalizeRemote(w.repo)}`);
   if (projectId) {
@@ -148,7 +149,7 @@ export async function spaces(c: PoolClient, ctx: Ctx, writable = false): Promise
   return rows;
 }
 
-function pick(all: Space[], scope: string, projectId: string | null): Space[] {
+export function pick(all: Space[], scope: string, projectId: string | null): Space[] {
   const project = all.find((s) => s.project_id === projectId);
   // Resolved, but the caller is not a member. Same message as "doesn't exist".
   if (projectId && !project && (scope === "project" || scope === "default")) throw notAccessible();
@@ -178,24 +179,33 @@ export function clean(title: string, content: string) {
   return { title: t.text, content: c.text, redacted: Object.keys(found).length ? found : undefined };
 }
 
+/** The writable space a new memory (or document) goes to, and the personal `context` it applies in. */
+export async function targetSpace(
+  c: PoolClient,
+  ctx: Ctx,
+  a: z.infer<typeof Where> & { kind?: string; scope?: "personal" | "organization" | "project"; applies_to?: "everywhere" | "this_project" }
+) {
+  const projectId = await resolveProject(c, ctx, a);
+  const scope = a.scope ?? (a.kind === "preference" ? "personal" : projectId ? "project" : "personal");
+  const here = projectId ? `project:${projectId}` : a.repo ? `repo:${normalizeRemote(a.repo)}` : null;
+  const applies = a.applies_to ?? (a.kind === "preference" || !here ? "everywhere" : "this_project");
+  if (applies === "this_project" && !here) throw new NotFoundException("applies_to=this_project needs `repo` or `project`");
+  const context = scope === "personal" && applies === "this_project" ? here : null;
+  const space = (await spaces(c, ctx, true)).find((s) => s.kind === scope && (scope !== "project" || s.project_id === projectId));
+  if (!space && scope === "organization") throw new ForbiddenException("Only organization owners and admins can write organization memory");
+  if (!space && !projectId) throw new NotFoundException("No project given: pass `repo` or `project`");
+  if (!space) throw notAccessible();
+  return { space, context, projectId };
+}
+
 export async function save(ctx: Ctx, input: unknown) {
   const parsed = SaveInput.parse(input);
   const { title, content, redacted } = clean(parsed.title, parsed.content);
   const a = { ...parsed, title, content };
   const vectors = await embedMemory(a.title, a.content); // before the transaction: no connection held
   return withUser(ctx, async (c) => {
-    const projectId = await resolveProject(c, ctx, a);
-    const scope = a.scope ?? (a.kind === "preference" ? "personal" : projectId ? "project" : "personal");
-    const here = projectId ? `project:${projectId}` : a.repo ? `repo:${normalizeRemote(a.repo)}` : null;
-    const applies = a.applies_to ?? (a.kind === "preference" || !here ? "everywhere" : "this_project");
-    if (applies === "this_project" && !here) throw new NotFoundException("applies_to=this_project needs `repo` or `project`");
-    const context = scope === "personal" && applies === "this_project" ? here : null;
-    const space = (await spaces(c, ctx, true)).find(
-      (s) => s.kind === scope && (scope !== "project" || s.project_id === projectId)
-    );
-    if (!space && scope === "organization") throw new ForbiddenException("Only organization owners and admins can write organization memory");
-    if (!space && !projectId) throw new NotFoundException("No project given: pass `repo` or `project`");
-    if (!space) throw notAccessible();
+    const { space, context, projectId } = await targetSpace(c, ctx, a);
+    const scope = space.kind;
     const { rows } = await c.query(
       `INSERT INTO memories (space_id, title, content, kind, origin, source_agent, source_repo, created_by, embedding, context)
        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10) RETURNING id`,
@@ -213,6 +223,7 @@ export async function save(ctx: Ctx, input: unknown) {
       ]
     );
     await writeChunks(c, rows[0].id, space.id, vectors);
+    await recordMemory(c, rows[0].id);
     await audit(c, ctx, "memory.save", rows[0].id, { space: space.id, redacted });
     const notice = a.repo && !projectId && !a.scope ? unregisteredRepoNotice(a.repo) : undefined;
     // applies_to only means something for personal memories; project and org memories are scoped by their space.
@@ -345,6 +356,7 @@ export async function update(ctx: Ctx, memoryId: string, input: unknown) {
       [memoryId, title, content, a.kind ?? old.kind, ctx.userId, vectors[0]]
     );
     await writeChunks(c, ins.rows[0].id, ins.rows[0].space_id, vectors);
+    await recordMemory(c, ins.rows[0].id);
     await audit(c, ctx, "memory.update", ins.rows[0].id, { supersedes: memoryId, redacted });
     return { id: ins.rows[0].id as string, supersedes: memoryId, redacted };
   });
@@ -386,6 +398,7 @@ export async function approve(ctx: Ctx, memoryId: string, input: unknown) {
       await c.query("DELETE FROM memory_chunks WHERE memory_id = $1", [memoryId]);
       await writeChunks(c, memoryId, m.space_id, vectors);
     }
+    await recordMemory(c, memoryId);
     await audit(c, ctx, "memory.approve", memoryId, { edited: changed });
     return { id: memoryId, status: "active" };
   });
@@ -452,10 +465,12 @@ export async function forget(ctx: Ctx, memoryId: string) {
          SELECT id FROM start
          UNION SELECT m.id FROM memories m JOIN newer n ON m.supersedes_id = n.id
        )
-       DELETE FROM memories WHERE id IN (SELECT id FROM older UNION SELECT id FROM newer) RETURNING id`,
+       DELETE FROM memories WHERE id IN (SELECT id FROM older UNION SELECT id FROM newer) RETURNING id, space_id`,
       [memoryId, ctx.userId, ctx.orgId]
     );
     if (!rows.length) throw new NotFoundException("Memory not found");
+    // The graph keeps nothing a forgotten memory said (unless another source says it too).
+    await recordForget(c, rows.map((r) => ({ spaceId: r.space_id, sourceId: r.id })));
     await audit(c, ctx, "memory.forget", memoryId, { deleted: rows.map((r) => r.id) });
     return { deleted: rows.length };
   });

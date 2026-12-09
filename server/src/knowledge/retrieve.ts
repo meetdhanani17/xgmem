@@ -1,0 +1,358 @@
+import type { Graph } from "falkordb";
+import { type ClaimStatus, engine, type RankInput } from "./engine";
+import { read } from "./graph";
+
+// The retrieval engine (docs §11). Per partition graph, cheapest path first:
+//   1. exact: entity names/aliases/identifiers in the query, by range index
+//   2. candidates: full-text over entity names and chunk text; vector kNN over chunks (skipped when
+//      the query is only identifiers/names that resolved exactly)
+//   3. bounded expansion: facts and claims of the seed entities, their RELATED_TO neighbours (1 hop),
+//      and claims the matched chunks support
+//   4. filter by status and by where personal sources apply; rank; attach evidence
+// Ranking (the engine's R over similarity, graph proximity, evidence, importance and freshness), with
+// exact identifier hits ranked first.
+
+const MIN_SIMILARITY = () => Number(process.env.XGMEM_MIN_SIMILARITY) || 0.58;
+const K_VECTOR = 30;
+const MAX_SEEDS = 12;
+const MAX_NEIGHBOURS = 20;
+const MAX_CLAIMS = 200; // per graph, before ranking
+
+export const CURRENT: ClaimStatus[] = ["ACTIVE", "DISPUTED", "UNVERIFIED"];
+export const ALL: ClaimStatus[] = ["ACTIVE", "DISPUTED", "UNVERIFIED", "SUPERSEDED", "HISTORICAL", "RETRACTED"];
+
+export type Query = {
+  text: string;
+  vector: number[] | null; // null: lexical/exact only
+  limit: number;
+  history: boolean; // include superseded/historical claims
+  contextKeys: string[] | null; // personal sources tied elsewhere are out of scope; null = no filter
+  now?: number;
+};
+
+export type SourceRef = { sourceId: string; memoryId: string | null; title: string; quote: string | null; current: boolean };
+export type RankedClaim = {
+  claimId: string;
+  entity: { id: string; name: string; type: string };
+  predicate: string;
+  value: string;
+  scope: string | null;
+  status: ClaimStatus;
+  confidence: number;
+  importance: number;
+  validFrom: string | null;
+  validUntil: string | null;
+  observedAt: string | null;
+  supersedes: string[];
+  supersededBy: string[];
+  contradicts: string[];
+  sources: SourceRef[];
+  score: number;
+  why: { S: number; G: number; C: number; I: number; T: number; exact: boolean };
+};
+export type Passage = { chunkId: string; sourceId: string; memoryId: string | null; title: string; text: string; similarity: number; score: number };
+export type SeedEntity = { id: string; name: string; type: string; how: "exact" | "identifier" | "fulltext" };
+
+type ClaimRow = {
+  claimId: string;
+  entityId: string;
+  entityName: string;
+  entityType: string;
+  predicate: string;
+  scopeKey: string | null;
+  value: string;
+  status: ClaimStatus;
+  confidence: number;
+  importance: number;
+  validFrom: string | null;
+  validUntil: string | null;
+  observedAt: string | null;
+  supersedes: string[];
+  supersededBy: string[];
+  contradicts: string[];
+  support: { sourceId: string; memoryId: string | null; title: string; quote: string | null; context: string | null; status: string | null; d: number | null }[];
+};
+
+const inContext = (keys: string[] | null, context: string | null) => keys === null || context === null || keys.includes(context);
+
+/** Full claim details with evidence; `d` is the cosine distance of each supporting chunk to the query. */
+async function claimDetails(g: Graph, ids: string[], vector: number[] | null): Promise<ClaimRow[]> {
+  if (!ids.length) return [];
+  const dist = vector ? "vec.cosineDistance(k.embedding, vecf32($v))" : "null";
+  return read<ClaimRow>(
+    g,
+    `MATCH (e:Entity)-[:HAS_FACT]->(f:Fact)-[:HAS_CLAIM]->(c:Claim) WHERE c.claim_id IN $ids
+     OPTIONAL MATCH (c)-[s:SUPPORTED_BY]->(k:Chunk)-[:PART_OF]->(src:Source)
+     WITH e, f, c, collect({sourceId: src.source_id, memoryId: src.memory_id, title: src.title, quote: s.quote,
+                            context: src.context, status: src.status, d: ${dist}}) AS support
+     RETURN c.claim_id AS claimId, e.entity_id AS entityId, e.canonical_name AS entityName, e.entity_type AS entityType,
+            f.predicate AS predicate, f.scope_key AS scopeKey, c.value_text AS value, c.status AS status,
+            c.confidence AS confidence, c.importance AS importance, c.valid_from AS validFrom, c.valid_until AS validUntil,
+            c.observed_at AS observedAt, support,
+            [(c)-[:SUPERSEDES]->(o:Claim) | o.claim_id] AS supersedes,
+            [(o:Claim)-[:SUPERSEDES]->(c) | o.claim_id] AS supersededBy,
+            [(c)-[:CONTRADICTS]-(o:Claim) | o.claim_id] AS contradicts`,
+    { ids, v: vector }
+  );
+}
+
+/** Retrieval over one partition graph. */
+export async function retrieveGraph(g: Graph, q: Query): Promise<{ claims: RankedClaim[]; passages: Passage[]; seeds: SeedEntity[]; mode: "exact" | "hybrid" }> {
+  const now = q.now ?? Date.now();
+  const statuses = q.history ? ALL.filter((s) => s !== "RETRACTED") : CURRENT;
+  const { names, identifiers } = engine.queryNames(q.text);
+
+  // 1. exact entity resolution
+  const exact = await read<{ id: string; name: string; type: string; nn: string }>(
+    g,
+    `MATCH (e:Entity) WHERE e.normalized_name IN $names
+     RETURN e.entity_id AS id, e.canonical_name AS name, e.entity_type AS type, e.normalized_name AS nn
+     UNION
+     MATCH (a:Alias)-[:RESOLVES_TO]->(e:Entity) WHERE a.normalized_name IN $names
+     RETURN e.entity_id AS id, e.canonical_name AS name, e.entity_type AS type, a.normalized_name AS nn`,
+    { names }
+  );
+  const seeds = new Map<string, SeedEntity & { g: number }>();
+  // Longer names first: "payments service" beats a stray "service".
+  for (const e of exact.sort((a, b) => b.nn.length - a.nn.length).slice(0, MAX_SEEDS))
+    if (!seeds.has(e.id)) seeds.set(e.id, { id: e.id, name: e.name, type: e.type, how: identifiers.includes(e.nn) ? "identifier" : "exact", g: 1 });
+
+  // An identifier-only or name-only query that resolved fully needs no vector search.
+  const covered = engine.terms(q.text).every((t) => [...seeds.values()].some((s) => engine.terms(s.name).includes(t)));
+  const mode: "exact" | "hybrid" = seeds.size > 0 && covered ? "exact" : "hybrid";
+
+  // 2. candidates
+  const ft = engine.fulltextQuery(q.text);
+  if (ft && mode === "hybrid") {
+    const fuzzy = await read<{ id: string; name: string; type: string; score: number }>(
+      g,
+      `CALL db.idx.fulltext.queryNodes('Entity', $q) YIELD node AS e, score
+       RETURN e.entity_id AS id, e.canonical_name AS name, e.entity_type AS type, score ORDER BY score DESC LIMIT 8`,
+      { q: ft }
+    );
+    for (const e of fuzzy) if (!seeds.has(e.id) && seeds.size < MAX_SEEDS) seeds.set(e.id, { ...e, how: "fulltext", g: 0.6 });
+  }
+  const chunkHits = new Map<string, number>(); // chunk id -> graph relevance
+  if (q.vector && mode === "hybrid") {
+    const v = await read<{ id: string; score: number }>(
+      g,
+      `CALL db.idx.vector.queryNodes('Chunk', 'embedding', $k, vecf32($v)) YIELD node, score
+       RETURN node.chunk_id AS id, score`,
+      { k: K_VECTOR, v: q.vector }
+    );
+    for (const r of v) if (1 - r.score >= MIN_SIMILARITY() - 0.08) chunkHits.set(r.id, 0.3);
+  }
+  if (ft) {
+    const lex = await read<{ id: string }>(
+      g,
+      "CALL db.idx.fulltext.queryNodes('Chunk', $q) YIELD node, score RETURN node.chunk_id AS id ORDER BY score DESC LIMIT 20",
+      { q: ft }
+    );
+    for (const r of lex) chunkHits.set(r.id, Math.max(chunkHits.get(r.id) ?? 0, 0.4));
+  }
+  // Relevance floor, as in memory search: a weak path (a full-text match on a common or stemmed word,
+  // e.g. "use" ~ "uses") must also be close in meaning. Paths from exactly resolved entities are strong.
+  const floor = MIN_SIMILARITY() - 0.08;
+  const strongChunks = new Set<string>();
+  const strongClaims = new Set<string>();
+  // Chunks that mention a seed entity are about it.
+  const seedIds = [...seeds.keys()];
+  const exactIds = seedIds.filter((id) => seeds.get(id)!.how !== "fulltext");
+  if (seedIds.length) {
+    const m = await read<{ id: string; eid: string }>(
+      g,
+      "MATCH (k:Chunk)-[:MENTIONS]->(e:Entity) WHERE e.entity_id IN $ids RETURN k.chunk_id AS id, e.entity_id AS eid LIMIT 60",
+      { ids: seedIds }
+    );
+    for (const r of m) {
+      chunkHits.set(r.id, Math.max(chunkHits.get(r.id) ?? 0, seeds.get(r.eid)!.g * 0.9));
+      if (seeds.get(r.eid)!.how !== "fulltext") strongChunks.add(r.id);
+    }
+  }
+
+  // 3. bounded expansion
+  const graphScore = new Map<string, number>(); // claim id -> G
+  const bump = (id: string, v: number) => graphScore.set(id, Math.max(graphScore.get(id) ?? 0, v));
+  if (seedIds.length) {
+    const own = await read<{ id: string; eid: string }>(
+      g,
+      `MATCH (e:Entity)-[:HAS_FACT]->(:Fact)-[:HAS_CLAIM]->(c:Claim) WHERE e.entity_id IN $ids AND c.status IN $st
+       RETURN c.claim_id AS id, e.entity_id AS eid LIMIT ${MAX_CLAIMS}`,
+      { ids: seedIds, st: statuses }
+    );
+    for (const r of own) {
+      bump(r.id, seeds.get(r.eid)!.g);
+      if (seeds.get(r.eid)!.how !== "fulltext") strongClaims.add(r.id);
+    }
+    // One hop, from exactly resolved entities only: bounded, and never from a guess.
+    const near = exactIds.length
+      ? await read<{ id: string }>(
+          g,
+          `MATCH (e:Entity)-[:RELATED_TO]-(n:Entity) WHERE e.entity_id IN $ids AND NOT n.entity_id IN $seeds
+           RETURN DISTINCT n.entity_id AS id LIMIT ${MAX_NEIGHBOURS}`,
+          { ids: exactIds, seeds: seedIds }
+        )
+      : [];
+    if (near.length) {
+      const hop = await read<{ id: string }>(
+        g,
+        `MATCH (e:Entity)-[:HAS_FACT]->(:Fact)-[:HAS_CLAIM]->(c:Claim) WHERE e.entity_id IN $ids AND c.status IN $st
+         RETURN c.claim_id AS id LIMIT ${MAX_CLAIMS}`,
+        { ids: near.map((n) => n.id), st: statuses }
+      );
+      for (const r of hop) {
+        bump(r.id, 0.5);
+        strongClaims.add(r.id);
+      }
+    }
+  }
+  if (chunkHits.size) {
+    const via = await read<{ id: string; k: string }>(
+      g,
+      `MATCH (c:Claim)-[:SUPPORTED_BY]->(k:Chunk) WHERE k.chunk_id IN $ids AND c.status IN $st
+       RETURN DISTINCT c.claim_id AS id, k.chunk_id AS k LIMIT ${MAX_CLAIMS}`,
+      { ids: [...chunkHits.keys()], st: statuses }
+    );
+    for (const r of via) bump(r.id, Math.min(0.5, chunkHits.get(r.k) ?? 0.3));
+  }
+
+  // 4. details, filter, rank
+  const qTerms = [...new Set(engine.terms(q.text))];
+  const kept: { r: ClaimRow; support: ClaimRow["support"]; input: RankInput }[] = [];
+  for (const r of await claimDetails(g, [...graphScore.keys()], q.vector)) {
+    const support = r.support.filter((s) => s.sourceId && inContext(q.contextKeys, s.context ?? null));
+    if (!support.length) continue; // only supported by personal sources tied to another place
+    const ds = support.map((s) => s.d).filter((d): d is number => typeof d === "number");
+    const similarity = ds.length
+      ? 1 - Math.min(...ds)
+      : engine.jaccard(qTerms, engine.terms(`${r.entityName} ${r.predicate.replace(/_/g, " ")} ${r.value}`));
+    if (q.vector && !strongClaims.has(r.claimId) && similarity < floor) continue;
+    kept.push({
+      r,
+      support,
+      input: {
+        similarity,
+        graph: graphScore.get(r.claimId) ?? 0,
+        confidence: Number(r.confidence ?? 0),
+        supportCount: new Set(support.map((s) => s.sourceId)).size,
+        importance: Number(r.importance ?? 5),
+        status: r.status,
+        observedAt: r.observedAt,
+        now,
+      },
+    });
+  }
+  const ranked = kept.length ? engine.rankMany(kept.map((k) => k.input)) : [];
+  const claims: RankedClaim[] = kept.map(({ r, support }, i) => {
+    const parts = ranked[i];
+    const seed = seeds.get(r.entityId);
+    const bySource = new Map<string, SourceRef>();
+    for (const s of support)
+      if (!bySource.has(s.sourceId) || (!bySource.get(s.sourceId)!.quote && s.quote))
+        bySource.set(s.sourceId, { sourceId: s.sourceId, memoryId: s.memoryId ?? null, title: s.title, quote: s.quote ?? null, current: s.status !== "superseded" });
+    return {
+      claimId: r.claimId,
+      entity: { id: r.entityId, name: r.entityName, type: r.entityType },
+      predicate: r.predicate,
+      value: r.value,
+      scope: r.scopeKey || null,
+      status: r.status,
+      confidence: Number(r.confidence ?? 0),
+      importance: Number(r.importance ?? 5),
+      validFrom: r.validFrom ?? null,
+      validUntil: r.validUntil ?? null,
+      observedAt: r.observedAt ?? null,
+      supersedes: r.supersedes ?? [],
+      supersededBy: r.supersededBy ?? [],
+      contradicts: [...new Set(r.contradicts ?? [])],
+      sources: [...bySource.values()],
+      score: parts.score,
+      why: { S: parts.S, G: parts.G, C: parts.C, I: parts.I, T: parts.T, exact: seed?.how === "identifier" },
+    };
+  });
+  // Exact identifiers override semantic ranking (docs §8.4).
+  claims.sort((a, b) => Number(b.why.exact) - Number(a.why.exact) || b.score - a.score || a.claimId.localeCompare(b.claimId));
+
+  // Passages: the source text behind the hits, for questions the claims don't fully answer.
+  let passages: Passage[] = [];
+  if (chunkHits.size) {
+    const dist = q.vector ? "vec.cosineDistance(k.embedding, vecf32($v))" : "null";
+    const rows = await read<{ chunkId: string; text: string; sourceId: string; memoryId: string | null; title: string; context: string | null; status: string | null; d: number | null }>(
+      g,
+      `MATCH (k:Chunk)-[:PART_OF]->(s:Source) WHERE k.chunk_id IN $ids
+       RETURN k.chunk_id AS chunkId, k.text AS text, s.source_id AS sourceId, s.memory_id AS memoryId, s.title AS title,
+              s.context AS context, s.status AS status, ${dist} AS d`,
+      { ids: [...chunkHits.keys()], v: q.vector }
+    );
+    passages = rows
+      .filter((r) => inContext(q.contextKeys, r.context ?? null) && (q.history || r.status !== "superseded"))
+      .map((r) => {
+        const similarity = typeof r.d === "number" ? 1 - r.d : engine.jaccard(qTerms, engine.terms(r.text));
+        return { chunkId: r.chunkId, sourceId: r.sourceId, memoryId: r.memoryId ?? null, title: r.title, text: r.text, similarity, score: 0.45 * similarity + 0.2 * (chunkHits.get(r.chunkId) ?? 0) };
+      })
+      .filter((p) => strongChunks.has(p.chunkId) || (q.vector ? p.similarity >= floor : true))
+      .sort((a, b) => b.score - a.score);
+  }
+  return {
+    claims: claims.slice(0, q.limit),
+    passages: passages.slice(0, q.limit),
+    seeds: [...seeds.values()].map(({ g: _g, ...s }) => s),
+    mode,
+  };
+}
+
+/** Everything about one entity: aliases, every fact with its full claim timeline, and neighbours. */
+export async function entityDetail(g: Graph, entityId: string) {
+  const e = await read<{ id: string; name: string; type: string; aliases: string[] }>(
+    g,
+    `MATCH (e:Entity {entity_id: $id})
+     RETURN e.entity_id AS id, e.canonical_name AS name, e.entity_type AS type, [(e)<-[:RESOLVES_TO]-(a:Alias) | a.name] AS aliases`,
+    { id: entityId }
+  );
+  if (!e[0]) return null;
+  const claimIds = await read<{ id: string }>(
+    g,
+    "MATCH (e:Entity {entity_id: $id})-[:HAS_FACT]->(:Fact)-[:HAS_CLAIM]->(c:Claim) RETURN c.claim_id AS id",
+    { id: entityId }
+  );
+  const claims = (await claimDetails(g, claimIds.map((c) => c.id), null)).map(stripClaim);
+  const relations = await read<{ direction: string; predicate: string; id: string; name: string; type: string; claimId: string }>(
+    g,
+    `MATCH (e:Entity {entity_id: $id})-[r:RELATED_TO]->(n:Entity)
+     RETURN 'out' AS direction, r.predicate AS predicate, n.entity_id AS id, n.canonical_name AS name, n.entity_type AS type, r.claim_id AS claimId
+     UNION
+     MATCH (e:Entity {entity_id: $id})<-[r:RELATED_TO]-(n:Entity)
+     RETURN 'in' AS direction, r.predicate AS predicate, n.entity_id AS id, n.canonical_name AS name, n.entity_type AS type, r.claim_id AS claimId`,
+    { id: entityId }
+  );
+  const mentions = await read<{ sourceId: string; memoryId: string | null; title: string }>(
+    g,
+    `MATCH (s:Source)<-[:PART_OF]-(:Chunk)-[:MENTIONS]->(e:Entity {entity_id: $id})
+     RETURN DISTINCT s.source_id AS sourceId, s.memory_id AS memoryId, s.title AS title LIMIT 50`,
+    { id: entityId }
+  );
+  return { ...e[0], aliases: e[0].aliases ?? [], claims, relations, mentionedIn: mentions };
+}
+
+/** The full timeline of the fact a claim belongs to: every value it has had, oldest first. */
+export async function claimHistory(g: Graph, claimId: string) {
+  const f = await read<{ factId: string }>(g, "MATCH (f:Fact)-[:HAS_CLAIM]->(c:Claim {claim_id: $id}) RETURN f.fact_id AS factId", { id: claimId });
+  if (!f[0]) return null;
+  const ids = await read<{ id: string }>(g, "MATCH (f:Fact {fact_id: $id})-[:HAS_CLAIM]->(c:Claim) RETURN c.claim_id AS id", { id: f[0].factId });
+  const claims = engine.timelineOrder((await claimDetails(g, ids.map((x) => x.id), null)).map(stripClaim));
+  const head = claims[0];
+  return {
+    factId: f[0].factId,
+    entity: head ? { id: head.entityId, name: head.entityName, type: head.entityType } : null,
+    predicate: head?.predicate,
+    scope: head?.scopeKey || null,
+    current: claims.filter((c) => c.status === "ACTIVE" || c.status === "DISPUTED").map((c) => c.claimId),
+    timeline: claims,
+  };
+}
+
+const stripClaim = (r: ClaimRow) => ({
+  ...r,
+  contradicts: [...new Set(r.contradicts ?? [])],
+  support: r.support.filter((s) => s.sourceId).map(({ d: _d, ...s }) => s),
+});

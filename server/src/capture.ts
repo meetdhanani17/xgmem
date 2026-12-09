@@ -1,8 +1,9 @@
 import { z } from "zod";
 import { audit, type Ctx, pool, tx, withUser } from "./db";
 import { embedMemory } from "./embed";
-import { type Extracted, extractionEnabled, extractionModel, extractMemories, RateLimited } from "./llm";
+import { type Extracted, extractionEnabled, extractionModel, extractMemories, mayCall, pauseCalls, RateLimited } from "./llm";
 import { clean, normalizeRemote, spaces, writeChunks } from "./memories";
+import { recordMemory } from "./knowledge/ledger";
 import { redact, stripPrivate } from "./redact";
 
 // Automatic capture. Agent plugins post each finished turn of a session here (prompt + final reply,
@@ -16,25 +17,8 @@ const AUTO_APPROVE = () => Number(process.env.XGMEM_AUTO_APPROVE_CONFIDENCE || I
 const DUPLICATE_SIMILARITY = 0.9; // cosine; at or above this an extracted memory is a duplicate
 const MAX_TRANSCRIPT_CHARS = 120_000; // sent to the LLM; the newest part wins
 const MAX_ATTEMPTS = 3;
-/** Extraction calls per minute from this process (LLM providers rate-limit; free models tightly). */
-const PER_MINUTE = () => Number(process.env.XGMEM_EXTRACT_PER_MINUTE) || 10;
-
-// ponytail: per process; with several server instances the provider limit is shared, so divide
-// XGMEM_EXTRACT_PER_MINUTE by the instance count (a 429 still pauses each instance that gets one).
-const recentCalls: number[] = [];
-let pausedUntil = 0;
-
-/** Whether an extraction call may start now: not paused by a 429, and under the per-minute budget. */
-function mayCall() {
-  const now = Date.now();
-  while (recentCalls.length && recentCalls[0] < now - 60_000) recentCalls.shift();
-  return now >= pausedUntil && recentCalls.length < PER_MINUTE();
-}
-/** For tests. */
-export const resetRateLimit = () => {
-  recentCalls.length = 0;
-  pausedUntil = 0;
-};
+/** For tests; the limit is shared with knowledge extraction (llm.ts). */
+export { resetRateLimit } from "./llm";
 
 export const CaptureInput = z.object({
   sessionId: z.string().trim().min(1).max(200),
@@ -113,6 +97,7 @@ async function saveExtracted(ctx: Ctx, session: { project_id: string | null; age
       [space.id, title, content, it.kind, session.agent, session.repo, session.session_key, ctx.userId, vector, status, context]
     );
     await writeChunks(c, rows[0].id, space.id, vectors);
+    await recordMemory(c, rows[0].id); // only auto-approved (active) ones; the rest join on approval
     await audit(c, ctx, "memory.extract", rows[0].id, { space: space.id, status, confidence: it.confidence });
     return rows[0].id as string;
   });
@@ -145,7 +130,6 @@ export async function runOnce(): Promise<boolean> {
     if (chunks.length && member.rows[0]) {
       const transcript = chunks.map((x) => x.content).join("\n\n").slice(-MAX_TRANSCRIPT_CHARS);
       const ctx: Ctx = { userId: s.user_id, orgId: s.organization_id, role: member.rows[0].role };
-      recentCalls.push(Date.now());
       const items = (await extractMemories(transcript)).filter((x) => x.confidence >= MIN_CONFIDENCE());
       found = items.length;
       for (const it of items) if (await saveExtracted(ctx, s, it)) saved++;
@@ -166,7 +150,7 @@ export async function runOnce(): Promise<boolean> {
   } catch (e) {
     if (e instanceof RateLimited) {
       // Not the session's fault: back in the queue as it was, and the whole worker waits.
-      pausedUntil = Date.now() + e.retryAfterMs;
+      pauseCalls(e.retryAfterMs);
       console.warn(`capture: ${e.message}; extraction paused`);
       await pool.query(
         `UPDATE capture_sessions SET status = 'open', attempts = attempts - 1, error = $2,

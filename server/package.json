@@ -21,6 +21,7 @@
     "@nestjs/common": "^11.2.12",
     "@nestjs/core": "^11.2.12",
     "@nestjs/platform-express": "^11.2.12",
+    "falkordb": "^7.1.1",
     "nodemailer": "^10.6.3",
     "onnxruntime-node": "^1.31.1",
     "pg": "^8.23.1",

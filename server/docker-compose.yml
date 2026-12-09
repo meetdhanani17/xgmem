@@ -18,12 +18,31 @@ services:
       interval: 2s
       retries: 30
 
+  # Knowledge graph: the serving projection, rebuildable from Postgres. Pinned (never deploy `latest`).
+  # AOF persistence; noeviction, so a full memory fails writes loudly instead of dropping graph data;
+  # a password; no published port; no bundled browser UI.
+  falkordb:
+    image: falkordb/falkordb:6.2.1
+    restart: unless-stopped
+    environment:
+      BROWSER: "0"
+      VALKEY_ARGS: --appendonly yes --maxmemory-policy noeviction --requirepass ${XGMEM_FALKORDB_PASSWORD:-falkordb}
+      FALKORDB_ARGS: MAX_QUEUED_QUERIES 25 TIMEOUT 1000 RESULTSET_SIZE 10000
+      REDISCLI_AUTH: ${XGMEM_FALKORDB_PASSWORD:-falkordb} # for the healthcheck
+    volumes:
+      - falkordata:/var/lib/falkordb/data
+    healthcheck:
+      test: ["CMD-SHELL", "redis-cli PING | grep -q PONG"]
+      interval: 2s
+      retries: 30
+
   server:
     build: .
     image: xgmem-server
     restart: unless-stopped
     depends_on:
       db: { condition: service_healthy }
+      falkordb: { condition: service_healthy }
     environment:
       DATABASE_URL: postgres://xgmem:${XGMEM_DB_PASSWORD:-xgmem}@db:5432/xgmem
       XGMEM_ORG: ${XGMEM_ORG:-My Organization}
@@ -41,7 +60,10 @@ services:
       XGMEM_EMBED_WORKERS: ${XGMEM_EMBED_WORKERS:-} # empty = half the CPUs, max 8 (~160 MB each)
       XGMEM_MIN_SIMILARITY: ${XGMEM_MIN_SIMILARITY:-} # empty = 0.58 (search relevance floor)
       XGMEM_PUBLIC_URL: ${XGMEM_PUBLIC_URL:-} # this API's public address (OAuth issuer); empty = from request headers
+      # Knowledge graph. Unset = the bundled falkordb service; set XGMEM_FALKORDB_URL= (empty) in .env to turn it off.
+      XGMEM_FALKORDB_URL: ${XGMEM_FALKORDB_URL-redis://:${XGMEM_FALKORDB_PASSWORD:-falkordb}@falkordb:6379}
     ports: ["${XGMEM_PORT:-3000}:3000"]
 
 volumes:
   pgdata:
+  falkordata:

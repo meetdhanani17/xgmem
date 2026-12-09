@@ -2,6 +2,8 @@ import { McpServer } from "@modelcontextprotocol/server";
 import { z } from "zod";
 import type { Ctx } from "./db";
 import * as admin from "./admin";
+import * as kg from "./knowledge";
+import { graphEnabled } from "./knowledge/graph";
 import * as mem from "./memories";
 import { toHttp } from "./errors";
 
@@ -35,14 +37,20 @@ export function mcpServer(ctx: Ctx, agent?: string) {
     "search_memory",
     { description: "Search memories you can access. Hybrid semantic + exact-term search (identifiers, paths, error names).", inputSchema: mem.SearchInput },
     tool(async (a) => {
-      const [hits, known] = await Promise.all([mem.search(ctx, a), a.repo && !a.project ? mem.repoRegistered(ctx, a.repo) : true]);
+      const [hits, known, facts] = await Promise.all([
+        mem.search(ctx, a),
+        a.repo && !a.project ? mem.repoRegistered(ctx, a.repo) : true,
+        // Fail open: the graph adds current claims when it is on and healthy, never blocks memory search.
+        graphEnabled() ? kg.search(ctx, { ...a, limit: 5 }).catch(() => null) : null,
+      ]);
       const note = known ? "" : `\n\nNote: ${mem.unregisteredRepoNotice(a.repo!)}`;
-      if (!hits.length) return `No memories found.${note}`;
+      const graph = facts?.claims.length ? `\n\nKnowledge graph (current claims; search_knowledge for more):\n${kg.formatClaims(facts.claims).join("\n")}` : "";
+      if (!hits.length) return `No memories found.${graph}${note}`;
       // ponytail: fixed 1500-char excerpt per hit; make it a token budget if context size becomes a problem.
       return (
         hits
           .map((h) => `[${h.id}] (${h.space}, ${h.kind}, ${h.origin}) ${h.title}\n${h.content.length > 1500 ? `${h.content.slice(0, 1500)}… (get_memory for the rest)` : h.content}`)
-          .join("\n\n") + note
+          .join("\n\n") + graph + note
       );
     })
   );
@@ -78,6 +86,47 @@ export function mcpServer(ctx: Ctx, agent?: string) {
     { description: "Permanently delete a memory and all its versions. Only when the user asks.", inputSchema: MemoryId },
     tool((a) => mem.forget(ctx, a.id))
   );
+  if (graphEnabled()) {
+    s.registerTool(
+      "search_knowledge",
+      {
+        description:
+          "Search the knowledge graph built from memories and documents: entities, facts and claims with status (current, disputed, superseded), valid time and source evidence, plus matching source passages. Use for 'what is X / what does X use / what changed' questions.",
+        inputSchema: kg.KnowledgeSearchInput,
+      },
+      tool(async (a) => {
+        const r = await kg.search(ctx, a);
+        const out: string[] = [];
+        if (r.claims.length) out.push(`Claims:\n${kg.formatClaims(r.claims).join("\n")}`);
+        if (r.passages.length)
+          out.push(
+            `Passages:\n${r.passages
+              .map((p) => `- [${p.space}] ${p.title}${p.memoryId ? ` (memory ${p.memoryId})` : ` (source ${p.sourceId})`}: ${p.text.replace(/\s+/g, " ").slice(0, 600)}`)
+              .join("\n")}`
+          );
+        if (!out.length) out.push("Nothing found in the knowledge graph.");
+        if (r.pending) out.push(`(${r.pending} recent change(s) still being added to the graph.)`);
+        return out.join("\n\n");
+      })
+    );
+    s.registerTool(
+      "knowledge_history",
+      {
+        description: "Every value a fact has had, oldest first, with status, valid time and evidence. Pass a claim id and its space id from search_knowledge.",
+        inputSchema: z.object({ claim_id: z.string().max(64), space: z.uuid() }),
+      },
+      tool((a) => kg.history(ctx, a.claim_id, a.space))
+    );
+    s.registerTool(
+      "ingest_document",
+      {
+        description:
+          "Add a document (design doc, notes, spec, chapter) to the knowledge graph. It is kept in full and broken into entities and claims; facts that change are tracked over time. Never secrets.",
+        inputSchema: kg.IngestInput,
+      },
+      tool((a) => kg.ingest(ctx, a))
+    );
+  }
   s.registerTool("list_memory_spaces", { description: "Spaces you can read: personal, organization and your projects.", inputSchema: z.object({}) }, tool(() => mem.listSpaces(ctx)));
   return s;
 }

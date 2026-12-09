@@ -8,6 +8,7 @@ import {
   Delete,
   type ExecutionContext,
   type ExceptionFilter,
+  type OnApplicationShutdown,
   Get,
   HttpCode,
   Module,
@@ -32,6 +33,9 @@ import type { Ctx } from "./db";
 import { toHttp } from "./errors";
 import { mcpServer } from "./mcp";
 import * as mem from "./memories";
+import * as kg from "./knowledge";
+import { closeGraph } from "./knowledge/graph";
+import { stopKnowledgeWorker } from "./knowledge/worker";
 import * as oauth from "./oauth";
 
 class AuthGuard implements CanActivate {
@@ -133,6 +137,15 @@ class MemoryController {
   @Put("memories/:id") update(@Caller() c: Ctx, @Param("id") id: string, @Body() b: unknown) { return mem.update(c, id, b); }
   @Delete("memories/:id") forget(@Caller() c: Ctx, @Param("id") id: string) { return mem.forget(c, id); }
 
+  // Knowledge graph (FalkorDB): hybrid graph retrieval, claim history, documents. 503 when not enabled.
+  @Get("knowledge/status") kgStatus(@Caller() c: Ctx) { return kg.status(c); }
+  @Get("knowledge/search") kgSearch(@Caller() c: Ctx, @Query() q: Record<string, string>) { return kg.search(c, { ...q, query: q.q }); }
+  @Get("knowledge/entities/:id") kgEntity(@Caller() c: Ctx, @Param("id") id: string, @Query("space") s: string) { return kg.entity(c, id, s); }
+  @Get("knowledge/claims/:id/history") kgHistory(@Caller() c: Ctx, @Param("id") id: string, @Query("space") s: string) { return kg.history(c, id, s); }
+  @Get("knowledge/sources/:id") kgSource(@Caller() c: Ctx, @Param("id") id: string) { return kg.source(c, id); }
+  @Post("knowledge/ingest") @HttpCode(202) kgIngest(@Caller() c: Ctx, @Body() b: unknown) { return kg.ingest(c, b); }
+  @Post("knowledge/rebuild") @HttpCode(202) kgRebuild(@Caller() c: Ctx, @Body() b: unknown) { return kg.rebuild(c, b); }
+
   // Dashboard: OAuth consent and connected apps.
   @Get("oauth/requests/:id") oauthRequest(@Caller() c: Ctx, @Param("id") id: string) { return oauth.describe(c, id); }
   @Post("oauth/requests/:id/approve") @HttpCode(200) oauthApprove(@Caller() c: Ctx, @Param("id") id: string) { return oauth.decide(c, id, true); }
@@ -203,7 +216,14 @@ class ErrorFilter implements ExceptionFilter {
   controllers: [HealthController, AuthController, OAuthController, MemoryController, AdminController, McpController],
   providers: [{ provide: APP_FILTER, useClass: ErrorFilter }],
 })
-class AppModule {}
+class AppModule implements OnApplicationShutdown {
+  // app.close() and SIGTERM: stop the knowledge worker and close the FalkorDB connection, so the
+  // process can exit (an open socket would keep it alive).
+  async onApplicationShutdown() {
+    stopKnowledgeWorker();
+    await closeGraph();
+  }
+}
 
 export async function createApp() {
   const app = await NestFactory.create<NestExpressApplication>(AppModule, { logger: ["error", "warn"], bodyParser: false });

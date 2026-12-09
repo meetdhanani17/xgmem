@@ -242,7 +242,11 @@ test("server", { skip: !process.env.DATABASE_URL && "DATABASE_URL not set" }, as
     const init = await rpc(1, "initialize", { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "test", version: "0" } });
     assert.equal(init.result.serverInfo.name, "xgmem");
     const tools = await rpc(2, "tools/list", {});
-    assert.deepEqual(tools.result.tools.map((x) => x.name).sort(), ["create_project", "forget_memory", "get_memory", "list_memory_spaces", "save_memory", "search_memory", "update_memory"]);
+    const knowledgeTools = process.env.XGMEM_FALKORDB_URL ? ["ingest_document", "knowledge_history", "search_knowledge"] : [];
+    assert.deepEqual(
+      tools.result.tools.map((x) => x.name).sort(),
+      ["create_project", "forget_memory", "get_memory", "list_memory_spaces", "save_memory", "search_memory", "update_memory", ...knowledgeTools].sort()
+    );
     const s = await rpc(3, "tools/call", { name: "save_memory", arguments: { repo, title: "MCP note", content: "Saved over MCP via Streamable HTTP." } });
     assert.ok(!s.result.isError, JSON.stringify(s));
     const found = await rpc(4, "tools/call", { name: "search_memory", arguments: { repo, query: "saved over MCP" } });
