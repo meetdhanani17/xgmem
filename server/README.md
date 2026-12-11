@@ -238,6 +238,7 @@ retrieval   exact entity/identifier → full-text + vector → 1-hop expansion �
 | --------------------------------------------------- | ------------------------------------------------------------ |
 | `GET /v1/knowledge/search?q=&scope=&project=&repo=&limit=&history=` | claims (status, valid time, evidence) + passages; `pending` = changes not yet in the graph |
 | `GET /v1/knowledge/entities?space=&q=&type=&limit=&offset=` | entities of a space for browsing, most known first, with counts (current, changed, conflicting, mentions) and a count per type |
+| `GET /v1/knowledge/graph?space=&limit=&together=`   | nodes (the entities with the most knowledge, up to `limit`, default 150) and links: current relations between them, and "mentioned together" links unless `together=false` |
 | `GET /v1/knowledge/entities/:id?space=`             | entity, aliases, every claim, `facts` (claims grouped by property, oldest value first), relations, mentioning sources |
 | `GET /v1/knowledge/claims/:id/history?space=`       | every value the fact has had, oldest first                  |
 | `GET /v1/knowledge/sources/:id`                     | original text and its events                                |

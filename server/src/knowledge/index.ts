@@ -6,7 +6,7 @@ import { extractionEnabled } from "../llm";
 import { clean, label, locationKeys, normalizeWhere, pick, resolveProject, type Space, spaces, targetSpace, Where } from "../memories";
 import { dropGraph, graph, graphEnabled, graphExists, partitionFor, toVector } from "./graph";
 import { recordSource } from "./ledger";
-import { claimHistory, entityDetail, listEntities, type RankedClaim, retrieveGraph } from "./retrieve";
+import { claimHistory, entityDetail, graphView, listEntities, type RankedClaim, retrieveGraph } from "./retrieve";
 
 // The knowledge API: hybrid graph retrieval, entity and claim history, document ingestion, status
 // and rebuild. Authorization is the same as for memories: a caller reaches only the graphs of spaces
@@ -113,6 +113,24 @@ export async function entities(ctx: Ctx, input: unknown) {
     return { space: label(space), ...(await listEntities(g, a)) };
   } catch (e) {
     if (e instanceof NotFoundException && /Nothing in the knowledge graph/.test(e.message)) return { space: null, entities: [], types: [], total: 0 };
+    throw e;
+  }
+}
+
+const GraphInput = z.object({
+  space: z.uuid(),
+  limit: z.coerce.number().int().min(1).max(300).default(150),
+  together: z.preprocess((v) => v !== "false" && v !== false && v !== "0", z.boolean()).default(true),
+});
+
+/** Nodes and links of one space's graph, for the dashboard's picture. Empty when nothing is in it yet. */
+export async function graphPicture(ctx: Ctx, input: unknown) {
+  const a = GraphInput.parse(input);
+  try {
+    const { space, g } = await readableGraph(ctx, a.space);
+    return { space: label(space), ...(await graphView(g, a)) };
+  } catch (e) {
+    if (e instanceof NotFoundException && /Nothing in the knowledge graph/.test(e.message)) return { space: null, nodes: [], edges: [], total: 0, truncated: false };
     throw e;
   }
 }

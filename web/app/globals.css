@@ -201,3 +201,32 @@ tr:last-child td { border-bottom: 0; }
 .picker { flex-direction: row; align-items: center; gap: 8px; font-weight: 400; color: var(--muted); }
 .picker select { width: auto; min-width: 180px; height: 34px; }
 .card > .between:first-child { margin-bottom: 8px; }
+
+/* Knowledge graph picture */
+.kg-bar { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; margin-bottom: 10px; }
+.kg-legend { display: flex; flex-wrap: wrap; gap: 6px 16px; font-size: 13px; color: var(--text-2); }
+.kg-legend span { display: inline-flex; align-items: center; gap: 6px; }
+.kg-legend i { width: 10px; height: 10px; border-radius: 50%; display: inline-block; }
+.kg-tools { display: flex; align-items: center; gap: 6px; }
+.kg-tools label { flex-direction: row; align-items: center; gap: 6px; font-weight: 400; margin-right: 6px; }
+.kg-tools button { height: 30px; min-width: 30px; padding: 0 10px; font-size: 14px; }
+.kg-stage { position: relative; border: 1px solid var(--line); background: var(--subtle); }
+.kg-stage svg { display: block; width: 100%; height: auto; touch-action: none; cursor: grab; user-select: none; }
+.kg-stage svg:active { cursor: grabbing; }
+.kg-link { stroke: #9aa0ab; stroke-width: 1.5; }
+.kg-link.together { stroke: #c4c8cf; stroke-width: 1.2; stroke-dasharray: 2 4; }
+.kg-link.conflict { stroke: var(--danger); stroke-dasharray: 6 4; stroke-width: 2; }
+.kg-hit { stroke: transparent; stroke-width: 12; }
+.kg-node { cursor: pointer; outline: none; }
+.kg-node-hit { fill: transparent; }
+.kg-dot { stroke: #fff; stroke-width: 2; }
+.kg-node:focus-visible .kg-dot { stroke: var(--text); stroke-width: 3; }
+.kg-node-conflict { fill: none; stroke: var(--danger); stroke-width: 2; stroke-dasharray: 3 2; }
+.kg-label { font-size: 12px; fill: var(--text); paint-order: stroke; stroke: var(--subtle); stroke-width: 4px; stroke-linejoin: round; pointer-events: none; }
+.kg-edge-label { font-size: 10.5px; fill: var(--muted); text-anchor: middle; paint-order: stroke; stroke: var(--subtle); stroke-width: 3px; pointer-events: none; font-family: var(--mono); }
+.kg-tip { position: absolute; transform: translate(12px, 12px); background: var(--bg); border: 1px solid var(--line); padding: 8px 10px; font-size: 13px; pointer-events: none; min-width: 160px; box-shadow: 0 4px 14px rgba(9, 17, 32, 0.08); z-index: 2; }
+.seg { display: inline-flex; border: 1px solid var(--line); }
+.seg a { padding: 6px 14px; font-size: 13px; color: var(--muted); }
+.seg a + a { border-left: 1px solid var(--line); }
+.seg a.on { background: var(--accent-soft); color: var(--accent-text); font-weight: 500; }
+.seg a:hover { text-decoration: none; color: var(--text); }

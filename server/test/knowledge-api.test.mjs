@@ -135,6 +135,15 @@ test("knowledge graph API", { skip }, async (t) => {
   assert.equal(fact.disputed, true);
   assert.deepEqual(fact.timeline.map((x) => `${x.value}:${x.status}`).slice(0, 2), ["G6e:SUPERSEDED", "A100:DISPUTED"]);
   assert.equal(fact.current.length, 2);
+  const pic = await carol("GET", `/v1/knowledge/graph?space=${spaceId}`);
+  assert.equal(pic.status, 200);
+  assert.ok(pic.body.nodes.some((n) => n.id === dental.id && n.disputed === 2));
+  for (const e of pic.body.edges) {
+    assert.ok(pic.body.nodes.some((n) => n.id === e.source) && pic.body.nodes.some((n) => n.id === e.target), "edge to a node not in the picture");
+    assert.ok(e.kind === "together" || ["ACTIVE", "DISPUTED", "UNVERIFIED", null].includes(e.status));
+  }
+  assert.equal((await carol("GET", `/v1/knowledge/graph?space=${spaceId}&limit=1`)).body.nodes.length, 1);
+  assert.equal((await eve("GET", `/v1/knowledge/graph?space=${spaceId}`)).status, 404);
 
   // ---- isolation: not a project member, another organization, guessed ids
   r = await dave("GET", `/v1/knowledge/search?q=${q("Dental AI GPU")}&scope=all`);

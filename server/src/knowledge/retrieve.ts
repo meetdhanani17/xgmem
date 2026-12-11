@@ -410,3 +410,42 @@ export function factsOfEntity(claims: ReturnType<typeof stripClaim>[]) {
     })
     .sort((a, b) => Number(b.disputed) - Number(a.disputed) || b.timeline.length - a.timeline.length || a.predicate.localeCompare(b.predicate));
 }
+
+export type GraphNode = EntitySummary & { degree: number };
+export type GraphEdge = { source: string; target: string; kind: "relation" | "together"; predicate: string | null; status: string | null; weight: number };
+
+/** A drawable picture of one partition graph: the entities with the most knowledge (up to `limit`),
+ * the relations between them that hold now (a claim whose value is another entity), and, where
+ * `together` is set, "mentioned together" links between entities named in the same source. */
+export async function graphView(g: Graph, o: { limit: number; together: boolean }) {
+  const { entities, total } = await listEntities(g, { limit: o.limit, offset: 0 });
+  const ids = entities.map((e) => e.id);
+  const relations = ids.length
+    ? await read<{ source: string; target: string; predicate: string; status: string | null }>(
+        g,
+        `MATCH (a:Entity)-[r:RELATED_TO]->(b:Entity) WHERE a.entity_id IN $ids AND b.entity_id IN $ids
+         OPTIONAL MATCH (c:Claim {claim_id: r.claim_id})
+         RETURN a.entity_id AS source, b.entity_id AS target, r.predicate AS predicate, c.status AS status`,
+        { ids }
+      )
+    : [];
+  const edges: GraphEdge[] = relations
+    .filter((r) => r.status === null || CURRENT.includes(r.status as ClaimStatus))
+    .map((r) => ({ ...r, kind: "relation" as const, weight: 1 }));
+  if (o.together && ids.length) {
+    const linked = new Set(edges.map((e) => [e.source, e.target].sort().join(" ")));
+    const pairs = await read<{ a: string; b: string; n: number }>(
+      g,
+      `MATCH (a:Entity)<-[:MENTIONS]-(:Chunk)-[:PART_OF]->(s:Source)<-[:PART_OF]-(:Chunk)-[:MENTIONS]->(b:Entity)
+       WHERE a.entity_id IN $ids AND b.entity_id IN $ids AND a.entity_id < b.entity_id
+       RETURN a.entity_id AS a, b.entity_id AS b, count(DISTINCT s) AS n ORDER BY n DESC LIMIT 400`,
+      { ids }
+    );
+    for (const p of pairs)
+      if (!linked.has([p.a, p.b].sort().join(" "))) edges.push({ source: p.a, target: p.b, kind: "together", predicate: null, status: null, weight: p.n });
+  }
+  const degree = new Map<string, number>();
+  for (const e of edges) for (const id of [e.source, e.target]) degree.set(id, (degree.get(id) ?? 0) + 1);
+  const nodes: GraphNode[] = entities.map((e) => ({ ...e, degree: degree.get(e.id) ?? 0 }));
+  return { nodes, edges, total, truncated: total > entities.length };
+}
