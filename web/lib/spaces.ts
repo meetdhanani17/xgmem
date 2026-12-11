@@ -21,7 +21,3 @@ export function pickable(spaces: Space[], has: (s: Space) => boolean, current?: 
   const own = spaces.filter((s) => !isWorkspace(s) && (has(s) || s.id === current));
   return [...ws, ...own].map((s) => ({ id: s.id, label: spaceName(s.space), hint: spaceHint(s.space) }));
 }
-
-/** Memory kinds offered when writing. Older engineering kinds (convention, gotcha) still display. */
-export const KINDS = ["note", "fact", "decision", "preference", "person", "task"];
-export const kindsWith = (current?: string) => (current && !KINDS.includes(current) ? [...KINDS, current] : KINDS);

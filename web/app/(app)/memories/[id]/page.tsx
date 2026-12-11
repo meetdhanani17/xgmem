@@ -1,8 +1,8 @@
 import Link from "next/link";
-import { forgetMemory, updateMemory } from "@/app/actions";
+import { forgetMemory } from "@/app/actions";
 import { Form } from "@/components/Form";
 import { api } from "@/lib/api";
-import { kindsWith, spaceHint, spaceName } from "@/lib/spaces";
+import { spaceHint, spaceName } from "@/lib/spaces";
 
 type Memory = {
   id: string;
@@ -58,40 +58,6 @@ export default async function MemoryPage({ params }: { params: Promise<{ id: str
           {m.superseded_by && <Link href={`/memories/${m.superseded_by}`}>Newer version →</Link>}
         </p>
       </div>
-
-      {m.status === "active" && (
-        <details className="card">
-          <summary>
-            <strong>Edit</strong> <span className="muted small">(saves a new version; this one stays in history)</span>
-          </summary>
-          <Form action={updateMemory}>
-            <input type="hidden" name="id" value={m.id} />
-            <div className="stack" style={{ marginTop: 12 }}>
-              <div className="row">
-                <label className="grow">
-                  Title
-                  <input name="title" defaultValue={m.title} maxLength={200} required />
-                </label>
-                <label>
-                  Kind
-                  <select name="kind" defaultValue={m.kind}>
-                    {kindsWith(m.kind).map((k) => (
-                      <option key={k}>{k}</option>
-                    ))}
-                  </select>
-                </label>
-              </div>
-              <label>
-                Content
-                <textarea name="content" defaultValue={m.content} maxLength={20000} required />
-              </label>
-              <div>
-                <button type="submit">Save new version</button>
-              </div>
-            </div>
-          </Form>
-        </details>
-      )}
 
       <div className="card danger-zone between">
         <div>

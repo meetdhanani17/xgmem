@@ -391,20 +391,6 @@ export async function uploadDocument(_: State, f: FormData) {
   });
 }
 
-export async function updateMemory(_: State, f: FormData) {
-  return act(async () => {
-    const m = await api(`/v1/memories/${s(f, "id")}`, {
-      method: "PUT",
-      body: {
-        title: s(f, "title"),
-        content: s(f, "content"),
-        kind: s(f, "kind"),
-      },
-    });
-    redirect(`/memories/${m.id}`);
-  });
-}
-
 export async function forgetMemory(_: State, f: FormData) {
   return act(async () => {
     await api(`/v1/memories/${s(f, "id")}`, { method: "DELETE" });
@@ -416,14 +402,7 @@ export async function forgetMemory(_: State, f: FormData) {
 
 export async function approveMemory(_: State, f: FormData) {
   return act(async () => {
-    await api(`/v1/memories/${s(f, "id")}/approve`, {
-      method: "POST",
-      body: {
-        title: s(f, "title"),
-        content: s(f, "content"),
-        kind: s(f, "kind"),
-      },
-    });
+    await api(`/v1/memories/${s(f, "id")}/approve`, { method: "POST", body: {} });
     return "Approved";
   });
 }
