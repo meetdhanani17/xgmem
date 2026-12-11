@@ -4,8 +4,12 @@ Central memory server for AI coding agents. Personal, organization and project m
 one server; Codex, Cursor, Claude Code and any MCP client share them over a hosted MCP endpoint.
 
 - **NestJS** API + **hosted MCP** (Streamable HTTP, stateless) at `POST /mcp`
-- **Postgres** is the only datastore: canonical records, pgvector semantic search, full-text
-  exact-term search, fused with Reciprocal Rank Fusion
+- **Postgres** is the system of record: canonical records, pgvector semantic search, full-text
+  exact-term search, fused with Reciprocal Rank Fusion; plus the knowledge graph's source archive
+  and event ledger
+- **FalkorDB** serves the **knowledge graph** (entities, facts, claims with history and evidence),
+  built from memories and documents by the memory extractor engine; rebuildable from Postgres
+  (see [Knowledge graph](#knowledge-graph))
 - **Authorization** in the API (`xg_spaces()`), with **row-level security** as defense in depth
 - **Embeddings** run in-process (bge-small-en-v1.5, ONNX, CPU); memory text never leaves the server — on a pool of worker threads (`XGMEM_EMBED_WORKERS`, default half the CPUs, ~160 MB each) so inference never blocks request handling
 
@@ -80,16 +84,20 @@ Without a credential:
 
 With `Authorization: Bearer <token or session>`:
 
+A **workspace** groups the memories of one client, campaign, deal pipeline, team, product or codebase; it is stored as a project, so admin routes keep the `/projects` path and `project` is accepted wherever `workspace` is. Memory `kind` is one of `note`, `fact`, `decision`, `preference`, `person`, `task` (the older `convention` and `gotcha` are still accepted). Space labels are `personal`, `organization` and `workspace:<name>`.
+
 | Route                                                                                                    |                                                                                                     |
 | -------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------- |
 | `GET /v1/me`                                                                                             | caller and role                                                                                     |
 | `POST /v1/auth/logout`, `POST /v1/auth/switch {organizationId}`, `PUT /v1/auth/password {current, next}` | session                                                                                             |
 | `GET/POST /v1/orgs`, `PATCH /v1/org {name}`, `DELETE /v1/org {confirm}`                                  | list/create orgs; rename (admin); delete (owner, repeat the name)                                   |
-| `GET /v1/spaces`, `GET /v1/memories?space=&limit=&before=`                                               | readable spaces; browse one                                                                         |
-| `POST /v1/memories`                                                                                      | `{title, content, kind?, scope?, project?, repo?, origin?}`                                         |
-| `GET /v1/memories/search?q=&scope=&project=&repo=&limit=`                                                | hybrid search                                                                                       |
+| `GET /v1/spaces`, `GET /v1/memories?space=&limit=&before=`                                               | readable spaces (`{id, space, kind, name}`); browse one                                             |
+| `POST /v1/memories`                                                                                      | `{title, content, kind?, scope?, workspace?, repo?, applies_to?, origin?}`                                         |
+| `GET /v1/memories/search?q=&scope=&workspace=&repo=&limit=`                                                | hybrid search                                                                                       |
 | `GET/PUT/DELETE /v1/memories/:id`                                                                        | read, new version, forget (also rejects a pending memory)                                           |
 | `GET /v1/inbox`, `POST /v1/memories/:id/approve {title?, content?, kind?}`                               | extracted memories waiting for review; approve with edits                                           |
+| `POST /v1/documents?filename=&workspace=&scope=` (body: the file, `application/octet-stream`)            | import a PDF, Word (.docx/.doc), .txt or .md file (≤ 10 MB): `202`; its text is redacted and an LLM extracts memories into the space in the background (needs `OPENROUTER_API_KEY`). The file is not kept. |
+| `GET /v1/documents`, `GET /v1/documents/:id`                                                             | your imports and their progress; one import with the memories saved from it |
 | `GET /v1/context?repo=&project=&q=&limit=`                                                               | short text block for agent hooks: search results for `q`, else recent decisions/conventions/gotchas |
 | `POST /v1/capture {sessionId, agent, repo?, content, end?}`                                              | agent hooks send session turns; `202`, `{enabled:false}` when capture is off                        |
 | `GET/POST /v1/tokens`, `DELETE /v1/tokens/:id`                                                           | own API tokens; admins may `POST {email}` for a member                                              |
@@ -174,6 +182,78 @@ claude plugin marketplace add meetdhanani17/xgmem --sparse .claude-plugin plugin
 claude plugin install xgmem@xgmem --config server_url=https://xgmem.example.com --config api_token=<token>
 ```
 
+## Knowledge graph
+
+Needs FalkorDB (the `falkordb` service in `docker compose`) and the **knowledge engine**, a separate
+compiled component (memory extractor, reconciliation, ranking) that is not in this repository: put
+its `.node` build in [`server/engine/`](engine/README.md) (`npm run engine:fetch` downloads the release
+build, `npm run engine:build` builds it from a local checkout with Rust) or set `XGMEM_ENGINE`. Without either, or
+with `XGMEM_FALKORDB_URL=` (empty), the graph is off and everything else works as before. Memories
+stay the primary record. The graph turns them
+into knowledge that can be reconciled: what is true now, what changed and when, which sources say so,
+and where they disagree.
+
+```
+memory save/update/approve/forget, POST /v1/knowledge/ingest
+  │  same transaction: kg_sources (original text) + kg_events (outbox)            Postgres
+  ▼
+worker (per space in order, spaces in parallel, at-least-once, retries, dead letter)
+  1. extract     chunks · identifiers (paths, CONFIG_KEYS, code names) · LLM: entities,
+                 aliases, claims (subject, predicate, value, scope, valid time,
+                 confidence, importance, verified evidence quote)              engine
+  2. reconcile   resolve entities (exact name/alias, then unambiguous fuzzy) · match
+                 facts · reinforce / supersede / dispute / history             engine
+  3. apply       idempotent MERGE writes, one graph per space    src/knowledge/store.ts   FalkorDB
+  ▼
+retrieval   exact entity/identifier → full-text + vector → 1-hop expansion →
+            status/context filter → rank (similarity, graph, evidence,
+            importance, freshness; exact identifiers first)              …/retrieve.ts + engine
+```
+
+- **Graph model:** `(:Entity)-[:HAS_FACT]->(:Fact {predicate, scope})-[:HAS_CLAIM]->(:Claim)`,
+  `(:Claim)-[:SUPPORTED_BY {quote}]->(:Chunk)-[:PART_OF]->(:Source)`, `SUPERSEDES`,
+  `CONTRADICTS`, `RELATED_TO`, `MENTIONS`, `(:Alias)-[:RESOLVES_TO]->(:Entity)`.
+- **Claim statuses:** `ACTIVE`, `SUPERSEDED` (a later value replaced it: later valid time, an
+  explicit change, or an edit of the memory that said it), `DISPUTED` (incompatible values with no
+  basis to pick one: both kept, linked, flagged in every answer), `HISTORICAL` (true before the
+  current value, or dropped by an edit), `UNVERIFIED` (low confidence). New information never
+  silently overwrites old; valid time and observation time are kept separately.
+- **Forget** is a real delete: chunks, and claims no other source supports, go; a value the forgotten
+  claim had superseded or disputed becomes current again.
+- **Without an LLM key** the graph still holds chunks, vectors and identifier entities: exact lookups
+  (`GPU_POOL_SIZE`, `src/payments/charge.ts`) and passages work; claims need extraction.
+- **The model proposes, the engine decides.** Extraction output is schema-validated and capped; a
+  claim must name a listed entity; an evidence quote not found in the source is dropped and the
+  claim's confidence lowered. Graph names come from space ids, never from input.
+- **Isolation:** one graph per space, reached only through `xg_spaces()`, like memories. Personal
+  sources tied to a project (`applies_to`) are filtered by location like memory search.
+- **Rebuild** (`POST /v1/knowledge/rebuild {space}`) drops the space's graph and replays its sources
+  from Postgres using the stored extractions (no new LLM calls; `reextract: true` to redo them). It
+  also backfills memories saved before the graph was on.
+- Thresholds (`XGMEM_KG_*`, read by the engine) are starting heuristics: calibrate on your data.
+- The server makes the LLM calls (its key, its rate budget, `XGMEM_EXTRACT_PER_MINUTE`); the engine
+  writes the prompts and validates the replies. `src/knowledge/engine.ts` is the interface.
+
+| Route                                               |                                                              |
+| --------------------------------------------------- | ------------------------------------------------------------ |
+| `GET /v1/knowledge/search?q=&scope=&project=&repo=&limit=&history=` | claims (status, valid time, evidence) + passages; `pending` = changes not yet in the graph |
+| `GET /v1/knowledge/entities?space=&q=&type=&limit=&offset=` | entities of a space for browsing, most known first, with counts (current, changed, conflicting, mentions) and a count per type |
+| `GET /v1/knowledge/graph?space=&limit=&together=`   | nodes (the entities with the most knowledge, up to `limit`, default 150) and links: current relations between them, and "mentioned together" links unless `together=false` |
+| `GET /v1/knowledge/entities/:id?space=`             | entity, aliases, every claim, `facts` (claims grouped by property, oldest value first), relations, mentioning sources |
+| `GET /v1/knowledge/claims/:id/history?space=`       | every value the fact has had, oldest first                  |
+| `GET /v1/knowledge/sources/:id`                     | original text and its events                                |
+| `POST /v1/knowledge/ingest {title, content, scope?, project?, repo?, applies_to?, observed_at?}` | add a document (up to 200k chars); same text twice = stored once |
+| `POST /v1/knowledge/rebuild {space, reextract?}`    | rebuild a space's graph (needs write access)                |
+| `GET /v1/knowledge/status`                          | per space: revision, pending, dead events, last error       |
+
+MCP adds `search_knowledge`, `knowledge_history` and `ingest_document`, and `search_memory` appends
+the top current claims. Tests: with the engine installed, `XGMEM_FALKORDB_URL=redis://localhost:6380`
+(any FalkorDB, e.g. `docker run -p 6380:6379 falkordb/falkordb:6.2.1`) together with `DATABASE_URL`
+runs `test/knowledge*.test.mjs` against real FalkorDB; without the engine they are skipped.
+
+Not yet: hierarchical summaries and coverage scoring, SQS instead of the Postgres queue, S3 for
+source text, read replicas and multi-endpoint placement (`kg_partitions.endpoint` is ready for it).
+
 ## Load test
 
 `bench/load.cjs` times the embedder and the main routes against a running server, and probes
@@ -183,5 +263,5 @@ the top of the file; `BENCH_SCALE=0.2` for a quick run). It never calls the LLM.
 ## Not in v1 (add when needed)
 
 Promotion workflow (project → org) ·
-graph relationships · SSO/OIDC · separate search engines
-(Qdrant/OpenSearch/Neo4j) — only if an evaluation set shows Postgres falls short.
+SSO/OIDC · separate search engines
+(Qdrant/OpenSearch) — only if an evaluation set shows Postgres falls short.
