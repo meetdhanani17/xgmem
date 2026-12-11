@@ -62,7 +62,7 @@ export default async function SettingsPage() {
         <div className="card danger-zone">
           <h2>Delete organization</h2>
           <p className="muted small">
-            Deletes {me.organization} with every project, member link, token and memory in it. This cannot be undone.
+            Deletes {me.organization} with every workspace, member link, token and memory in it. This cannot be undone.
           </p>
           <Form action={deleteOrg} confirm={`Delete ${me.organization} and everything in it permanently?`}>
             <div className="row">

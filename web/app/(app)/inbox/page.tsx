@@ -1,10 +1,10 @@
 import { approveMemory, rejectMemory } from "@/app/actions";
 import { Form } from "@/components/Form";
 import { api } from "@/lib/api";
+import { kindsWith, spaceHint, spaceName } from "@/lib/spaces";
 
 type Pending = { id: string; title: string; content: string; kind: string; source_agent: string | null; source_repo: string | null; created_at: string; space: string };
 
-const KINDS = ["note", "decision", "convention", "preference", "fact", "gotcha"];
 
 export default async function InboxPage() {
   const items = await api<Pending[]>("/v1/inbox");
@@ -12,13 +12,13 @@ export default async function InboxPage() {
     <>
       <h1>Inbox</h1>
       <p className="muted">
-        Memories extracted automatically from agent sessions. They are not searchable until approved. Edit before approving if needed.
+        Memories extracted automatically from AI assistant conversations. They are not searchable until approved. Edit before approving if needed.
       </p>
       {items.length === 0 && <div className="card muted">Nothing waiting for review.</div>}
       {items.map((m) => (
         <div className="card" key={m.id}>
           <div className="row small" style={{ gap: 6, marginBottom: 8 }}>
-            <span className="tag blue">{m.space}</span>
+            <span className="tag blue" title={spaceHint(m.space)}>{spaceName(m.space)}</span>
             <span className="muted">
               {new Date(m.created_at).toLocaleString()}
               {m.source_agent && ` · via ${m.source_agent}`}
@@ -36,7 +36,7 @@ export default async function InboxPage() {
                 <label>
                   Kind
                   <select name="kind" defaultValue={m.kind}>
-                    {KINDS.map((k) => (
+                    {kindsWith(m.kind).map((k) => (
                       <option key={k}>{k}</option>
                     ))}
                   </select>

@@ -2,10 +2,11 @@ import { ForbiddenException, HttpException, NotFoundException } from "@nestjs/co
 import { z } from "zod";
 import { audit, type Ctx, withUser } from "../db";
 import { embed } from "../embed";
-import { clean, label, locationKeys, pick, resolveProject, type Space, spaces, targetSpace, Where } from "../memories";
+import { extractionEnabled } from "../llm";
+import { clean, label, locationKeys, normalizeWhere, pick, resolveProject, type Space, spaces, targetSpace, Where } from "../memories";
 import { dropGraph, graph, graphEnabled, graphExists, partitionFor, toVector } from "./graph";
 import { recordSource } from "./ledger";
-import { claimHistory, entityDetail, type RankedClaim, retrieveGraph } from "./retrieve";
+import { claimHistory, entityDetail, listEntities, type RankedClaim, retrieveGraph } from "./retrieve";
 
 // The knowledge API: hybrid graph retrieval, entity and claim history, document ingestion, status
 // and rebuild. Authorization is the same as for memories: a caller reaches only the graphs of spaces
@@ -18,7 +19,7 @@ const uuid = z.uuid();
 
 export const KnowledgeSearchInput = Where.extend({
   query: z.string().trim().min(1).max(2000),
-  scope: z.enum(["default", "personal", "organization", "project", "all"]).default("default"),
+  scope: z.enum(["default", "personal", "organization", "workspace", "project", "all"]).default("default"),
   limit: z.coerce.number().int().min(1).max(50).default(10),
   history: z
     .preprocess((v) => v === true || v === "true" || v === "1", z.boolean())
@@ -34,7 +35,7 @@ async function partitionsOf(c: import("pg").PoolClient, ss: Space[]) {
 
 export async function search(ctx: Ctx, input: unknown) {
   requireGraph();
-  const a = KnowledgeSearchInput.parse(input);
+  const a = normalizeWhere(KnowledgeSearchInput.parse(input));
   const vector = toVector(await embed(a.query, "query"));
   const scoped = await withUser(ctx, async (c) => {
     const projectId = await resolveProject(c, ctx, a);
@@ -96,6 +97,26 @@ export async function entity(ctx: Ctx, entityId: string, spaceId: unknown) {
   return { ...e, space: label(space) };
 }
 
+const EntityListInput = z.object({
+  space: z.uuid(),
+  q: z.string().trim().max(100).optional(),
+  type: z.string().trim().max(40).optional(),
+  limit: z.coerce.number().int().min(1).max(200).default(50),
+  offset: z.coerce.number().int().min(0).max(100_000).default(0),
+});
+
+/** Entities of one space's graph, for browsing in the dashboard. Empty when nothing is in the graph yet. */
+export async function entities(ctx: Ctx, input: unknown) {
+  const a = EntityListInput.parse(input);
+  try {
+    const { space, g } = await readableGraph(ctx, a.space);
+    return { space: label(space), ...(await listEntities(g, a)) };
+  } catch (e) {
+    if (e instanceof NotFoundException && /Nothing in the knowledge graph/.test(e.message)) return { space: null, entities: [], types: [], total: 0 };
+    throw e;
+  }
+}
+
 export async function history(ctx: Ctx, claimId: string, spaceId: unknown) {
   const { space, g } = await readableGraph(ctx, spaceId);
   const h = await claimHistory(g, String(claimId).slice(0, 64));
@@ -123,8 +144,8 @@ export async function source(ctx: Ctx, sourceId: string) {
 export const IngestInput = Where.extend({
   title: z.string().trim().min(1).max(300),
   content: z.string().trim().min(1).max(200_000).describe("The document text. Never secrets."),
-  scope: z.enum(["personal", "organization", "project"]).optional(),
-  applies_to: z.enum(["everywhere", "this_project"]).optional(),
+  scope: z.enum(["personal", "organization", "workspace", "project"]).optional(),
+  applies_to: z.enum(["everywhere", "this_workspace", "this_project"]).optional(),
   observed_at: z.iso.datetime({ offset: true }).optional().describe("When the document was written, if older than now."),
 });
 
@@ -132,7 +153,7 @@ export const IngestInput = Where.extend({
  * the same space is stored once. */
 export async function ingest(ctx: Ctx, input: unknown) {
   requireGraph();
-  const parsed = IngestInput.parse(input);
+  const parsed = normalizeWhere(IngestInput.parse(input));
   const { title, content, redacted } = clean(parsed.title, parsed.content);
   return withUser(ctx, async (c) => {
     const { space, context } = await targetSpace(c, ctx, { ...parsed, kind: "document" });
@@ -153,7 +174,7 @@ export async function ingest(ctx: Ctx, input: unknown) {
 
 /** Queue and graph state of every space the caller can read. */
 export async function status(ctx: Ctx) {
-  if (!graphEnabled()) return { enabled: false, spaces: [] };
+  if (!graphEnabled()) return { enabled: false, extraction: false, spaces: [] };
   return withUser(ctx, async (c) => {
     const ss = await spaces(c, ctx);
     const { rows } = await c.query(
@@ -169,7 +190,8 @@ export async function status(ctx: Ctx) {
       [ss.map((s) => s.id)]
     );
     const byId = new Map(ss.map((s) => [s.id, s]));
-    return { enabled: true, spaces: rows.map((r) => ({ ...r, revision: Number(r.revision), space: label(byId.get(r.id)!) })) };
+    // extraction: whether an LLM turns sources into facts; without one the graph holds only text and identifiers.
+    return { enabled: true, extraction: extractionEnabled(), spaces: rows.map((r) => ({ ...r, revision: Number(r.revision), space: label(byId.get(r.id)!) })) };
   });
 }
 

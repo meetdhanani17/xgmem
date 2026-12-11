@@ -92,7 +92,7 @@ test("knowledge graph API", { skip }, async (t) => {
   let c = r.body.claims.find((x) => x.value === "G6e");
   assert.ok(c, JSON.stringify(r.body));
   assert.equal(c.status, "ACTIVE");
-  assert.equal(c.space, "project:infra");
+  assert.equal(c.space, "workspace:infra");
   assert.equal(c.sources[0].memoryId, v1);
   assert.equal(c.sources[0].quote, "Dental AI uses G6e instances");
   const spaceId = c.spaceId;
@@ -120,6 +120,21 @@ test("knowledge graph API", { skip }, async (t) => {
   await drain();
   r = await carol("GET", `/v1/knowledge/search?q=${q("which GPU does Dental AI use")}&project=infra`);
   assert.deepEqual(r.body.claims.filter((x) => x.entity.name === "Dental AI").map((x) => `${x.value}:${x.status}`).sort(), ["A100:DISPUTED", "H100:DISPUTED"]);
+
+  // ---- browsing (dashboard): entity list, and the entity's facts with their history
+  const list = await carol("GET", `/v1/knowledge/entities?space=${spaceId}`);
+  assert.equal(list.status, 200);
+  const dental = list.body.entities.find((x) => x.name === "Dental AI");
+  assert.ok(dental && dental.claims >= 3 && dental.disputed === 2 && dental.replaced === 1, JSON.stringify(dental));
+  assert.ok(list.body.types.some((t) => t.n > 0));
+  assert.equal((await carol("GET", `/v1/knowledge/entities?space=${spaceId}&q=dental`)).body.entities[0].name, "Dental AI");
+  assert.equal((await carol("GET", `/v1/knowledge/entities?space=${spaceId}&q=no-such-thing`)).body.total, 0);
+  assert.equal((await eve("GET", `/v1/knowledge/entities?space=${spaceId}`)).status, 404);
+  const detail = await carol("GET", `/v1/knowledge/entities/${dental.id}?space=${spaceId}`);
+  const fact = detail.body.facts.find((f) => f.timeline.some((x) => x.value === "G6e"));
+  assert.equal(fact.disputed, true);
+  assert.deepEqual(fact.timeline.map((x) => `${x.value}:${x.status}`).slice(0, 2), ["G6e:SUPERSEDED", "A100:DISPUTED"]);
+  assert.equal(fact.current.length, 2);
 
   // ---- isolation: not a project member, another organization, guessed ids
   r = await dave("GET", `/v1/knowledge/search?q=${q("Dental AI GPU")}&scope=all`);

@@ -300,7 +300,7 @@ export async function createProject(_: State, f: FormData) {
       method: "POST",
       body: { name: s(f, "name") },
     });
-    redirect(`/projects/${p.id}`);
+    redirect(`/workspaces/${p.id}`);
   });
 }
 
@@ -323,7 +323,7 @@ export async function deleteProject(_: State, f: FormData) {
       method: "DELETE",
       body: { confirm: s(f, "confirm") ?? "" },
     });
-    redirect("/projects");
+    redirect("/workspaces");
   });
 }
 
@@ -370,7 +370,9 @@ export async function removeRepository(_: State, f: FormData) {
 
 export async function saveMemory(_: State, f: FormData) {
   return act(async () => {
-    const [scope, project] = (s(f, "target") ?? "personal").split(":");
+    const target = s(f, "target") ?? "personal"; // "personal", "organization" or "workspace:<name>"
+    const i = target.indexOf(":");
+    const [scope, workspace] = i < 0 ? [target, undefined] : [target.slice(0, i), target.slice(i + 1)];
     const m = await api("/v1/memories", {
       method: "POST",
       body: {
@@ -378,7 +380,7 @@ export async function saveMemory(_: State, f: FormData) {
         content: s(f, "content"),
         kind: s(f, "kind"),
         scope,
-        project,
+        workspace,
         origin: "USER_ASSERTED",
         agent: "dashboard",
       },

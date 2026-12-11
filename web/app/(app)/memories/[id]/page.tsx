@@ -2,6 +2,7 @@ import Link from "next/link";
 import { forgetMemory, updateMemory } from "@/app/actions";
 import { Form } from "@/components/Form";
 import { api } from "@/lib/api";
+import { kindsWith, spaceHint, spaceName } from "@/lib/spaces";
 
 type Memory = {
   id: string;
@@ -19,7 +20,6 @@ type Memory = {
   space: string;
 };
 
-const KINDS = ["note", "decision", "convention", "preference", "fact", "gotcha"];
 
 export default async function MemoryPage({ params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
@@ -35,7 +35,7 @@ export default async function MemoryPage({ params }: { params: Promise<{ id: str
           {m.status === "superseded" && <span className="tag">old version</span>}
         </div>
         <div className="row small" style={{ gap: 6, margin: "8px 0 12px" }}>
-          <span className="tag blue">{m.space}</span>
+          <span className="tag blue" title={spaceHint(m.space)}>{spaceName(m.space)}</span>
           <span className="tag">{m.kind}</span>
           <span className="tag">{m.origin.toLowerCase().replace("_", " ")}</span>
         </div>
@@ -68,7 +68,7 @@ export default async function MemoryPage({ params }: { params: Promise<{ id: str
                 <label>
                   Kind
                   <select name="kind" defaultValue={m.kind}>
-                    {KINDS.map((k) => (
+                    {kindsWith(m.kind).map((k) => (
                       <option key={k}>{k}</option>
                     ))}
                   </select>

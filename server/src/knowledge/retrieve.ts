@@ -331,7 +331,7 @@ export async function entityDetail(g: Graph, entityId: string) {
      RETURN DISTINCT s.source_id AS sourceId, s.memory_id AS memoryId, s.title AS title LIMIT 50`,
     { id: entityId }
   );
-  return { ...e[0], aliases: e[0].aliases ?? [], claims, relations, mentionedIn: mentions };
+  return { ...e[0], aliases: e[0].aliases ?? [], claims, facts: factsOfEntity(claims), relations, mentionedIn: mentions };
 }
 
 /** The full timeline of the fact a claim belongs to: every value it has had, oldest first. */
@@ -356,3 +356,57 @@ const stripClaim = (r: ClaimRow) => ({
   contradicts: [...new Set(r.contradicts ?? [])],
   support: r.support.filter((s) => s.sourceId).map(({ d: _d, ...s }) => s),
 });
+
+export type EntitySummary = { id: string; name: string; type: string; claims: number; current: number; disputed: number; replaced: number; mentions: number };
+
+/** Entities of one partition graph for browsing: the ones with the most knowledge first. `q` matches
+ * a part of the name, `type` an entity type. Also the count of entities per type, for filters. */
+export async function listEntities(g: Graph, o: { q?: string; type?: string; limit: number; offset: number }) {
+  const q = o.q ? o.q.trim().toLowerCase().slice(0, 100) : null;
+  const type = o.type || null;
+  const where = "($q IS NULL OR e.normalized_name CONTAINS $q) AND ($type IS NULL OR e.entity_type = $type)";
+  const entities = await read<EntitySummary>(
+    g,
+    `MATCH (e:Entity) WHERE ${where}
+     OPTIONAL MATCH (e)-[:HAS_FACT]->(:Fact)-[:HAS_CLAIM]->(c:Claim)
+     WITH e, count(c) AS claims,
+          sum(CASE WHEN c.status IN ['ACTIVE', 'DISPUTED', 'UNVERIFIED'] THEN 1 ELSE 0 END) AS current,
+          sum(CASE WHEN c.status = 'DISPUTED' THEN 1 ELSE 0 END) AS disputed,
+          sum(CASE WHEN c.status IN ['SUPERSEDED', 'HISTORICAL'] THEN 1 ELSE 0 END) AS replaced
+     OPTIONAL MATCH (k:Chunk)-[:MENTIONS]->(e)
+     WITH e, claims, current, disputed, replaced, count(DISTINCT k) AS mentions
+     RETURN e.entity_id AS id, e.canonical_name AS name, e.entity_type AS type, claims, current, disputed, replaced, mentions
+     ORDER BY claims DESC, mentions DESC, name SKIP $offset LIMIT $limit`,
+    { q, type, offset: o.offset, limit: o.limit }
+  );
+  const types = await read<{ type: string; n: number }>(
+    g,
+    "MATCH (e:Entity) WHERE ($q IS NULL OR e.normalized_name CONTAINS $q) RETURN e.entity_type AS type, count(e) AS n ORDER BY n DESC",
+    { q }
+  );
+  const total = await read<{ n: number }>(g, `MATCH (e:Entity) WHERE ${where} RETURN count(e) AS n`, { q, type });
+  return { entities, types, total: total[0]?.n ?? 0 };
+}
+
+/** An entity's claims grouped into facts (one property, e.g. "owned by" in "EMEA"), each with its
+ * values oldest first: what it is now, what it used to be, and what conflicts. */
+export function factsOfEntity(claims: ReturnType<typeof stripClaim>[]) {
+  const byFact = new Map<string, ReturnType<typeof stripClaim>[]>();
+  for (const c of claims) {
+    const k = `${c.predicate}\u0000${c.scopeKey ?? ""}`;
+    byFact.set(k, [...(byFact.get(k) ?? []), c]);
+  }
+  return [...byFact.values()]
+    .map((cs) => {
+      const timeline = engine.timelineOrder(cs);
+      const open = timeline.filter((c) => c.status === "ACTIVE" || c.status === "DISPUTED" || c.status === "UNVERIFIED");
+      return {
+        predicate: cs[0].predicate,
+        scope: cs[0].scopeKey || null,
+        current: open.map((c) => c.claimId),
+        disputed: open.some((c) => c.status === "DISPUTED"),
+        timeline,
+      };
+    })
+    .sort((a, b) => Number(b.disputed) - Number(a.disputed) || b.timeline.length - a.timeline.length || a.predicate.localeCompare(b.predicate));
+}

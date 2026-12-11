@@ -140,6 +140,7 @@ class MemoryController {
   // Knowledge graph (FalkorDB): hybrid graph retrieval, claim history, documents. 503 when not enabled.
   @Get("knowledge/status") kgStatus(@Caller() c: Ctx) { return kg.status(c); }
   @Get("knowledge/search") kgSearch(@Caller() c: Ctx, @Query() q: Record<string, string>) { return kg.search(c, { ...q, query: q.q }); }
+  @Get("knowledge/entities") kgEntities(@Caller() c: Ctx, @Query() q: Record<string, string>) { return kg.entities(c, q); }
   @Get("knowledge/entities/:id") kgEntity(@Caller() c: Ctx, @Param("id") id: string, @Query("space") s: string) { return kg.entity(c, id, s); }
   @Get("knowledge/claims/:id/history") kgHistory(@Caller() c: Ctx, @Param("id") id: string, @Query("space") s: string) { return kg.history(c, id, s); }
   @Get("knowledge/sources/:id") kgSource(@Caller() c: Ctx, @Param("id") id: string) { return kg.source(c, id); }

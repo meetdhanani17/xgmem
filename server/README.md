@@ -84,14 +84,16 @@ Without a credential:
 
 With `Authorization: Bearer <token or session>`:
 
+A **workspace** groups the memories of one client, campaign, deal pipeline, team, product or codebase; it is stored as a project, so admin routes keep the `/projects` path and `project` is accepted wherever `workspace` is. Memory `kind` is one of `note`, `fact`, `decision`, `preference`, `person`, `task` (the older `convention` and `gotcha` are still accepted). Space labels are `personal`, `organization` and `workspace:<name>`.
+
 | Route                                                                                                    |                                                                                                     |
 | -------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------- |
 | `GET /v1/me`                                                                                             | caller and role                                                                                     |
 | `POST /v1/auth/logout`, `POST /v1/auth/switch {organizationId}`, `PUT /v1/auth/password {current, next}` | session                                                                                             |
 | `GET/POST /v1/orgs`, `PATCH /v1/org {name}`, `DELETE /v1/org {confirm}`                                  | list/create orgs; rename (admin); delete (owner, repeat the name)                                   |
-| `GET /v1/spaces`, `GET /v1/memories?space=&limit=&before=`                                               | readable spaces; browse one                                                                         |
-| `POST /v1/memories`                                                                                      | `{title, content, kind?, scope?, project?, repo?, origin?}`                                         |
-| `GET /v1/memories/search?q=&scope=&project=&repo=&limit=`                                                | hybrid search                                                                                       |
+| `GET /v1/spaces`, `GET /v1/memories?space=&limit=&before=`                                               | readable spaces (`{id, space, kind, name}`); browse one                                             |
+| `POST /v1/memories`                                                                                      | `{title, content, kind?, scope?, workspace?, repo?, applies_to?, origin?}`                                         |
+| `GET /v1/memories/search?q=&scope=&workspace=&repo=&limit=`                                                | hybrid search                                                                                       |
 | `GET/PUT/DELETE /v1/memories/:id`                                                                        | read, new version, forget (also rejects a pending memory)                                           |
 | `GET /v1/inbox`, `POST /v1/memories/:id/approve {title?, content?, kind?}`                               | extracted memories waiting for review; approve with edits                                           |
 | `GET /v1/context?repo=&project=&q=&limit=`                                                               | short text block for agent hooks: search results for `q`, else recent decisions/conventions/gotchas |
@@ -233,7 +235,8 @@ retrieval   exact entity/identifier → full-text + vector → 1-hop expansion �
 | Route                                               |                                                              |
 | --------------------------------------------------- | ------------------------------------------------------------ |
 | `GET /v1/knowledge/search?q=&scope=&project=&repo=&limit=&history=` | claims (status, valid time, evidence) + passages; `pending` = changes not yet in the graph |
-| `GET /v1/knowledge/entities/:id?space=`             | entity, aliases, every claim, relations, mentioning sources |
+| `GET /v1/knowledge/entities?space=&q=&type=&limit=&offset=` | entities of a space for browsing, most known first, with counts (current, changed, conflicting, mentions) and a count per type |
+| `GET /v1/knowledge/entities/:id?space=`             | entity, aliases, every claim, `facts` (claims grouped by property, oldest value first), relations, mentioning sources |
 | `GET /v1/knowledge/claims/:id/history?space=`       | every value the fact has had, oldest first                  |
 | `GET /v1/knowledge/sources/:id`                     | original text and its events                                |
 | `POST /v1/knowledge/ingest {title, content, scope?, project?, repo?, applies_to?, observed_at?}` | add a document (up to 200k chars); same text twice = stored once |
