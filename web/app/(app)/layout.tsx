@@ -25,6 +25,7 @@ export default async function AppLayout({ children }: { children: React.ReactNod
         <nav className="nav">
           <NavLink href="/memories">Memories</NavLink>
           <NavLink href="/inbox">Inbox</NavLink>
+          <NavLink href="/documents">Documents</NavLink>
           <NavLink href="/workspaces">Workspaces</NavLink>
           <NavLink href="/knowledge">Knowledge</NavLink>
           <NavLink href="/connect">Connect</NavLink>

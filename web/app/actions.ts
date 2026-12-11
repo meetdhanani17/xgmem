@@ -6,6 +6,7 @@ import { redirect } from "next/navigation";
 import {
   api,
   ApiError,
+  apiUpload,
   clearSession,
   publicApiUrl,
   setSession,
@@ -368,24 +369,25 @@ export async function removeRepository(_: State, f: FormData) {
 
 // ---------- memories ----------
 
-export async function saveMemory(_: State, f: FormData) {
+// ---------- documents ----------
+
+const DOCUMENT_TYPES = /\.(pdf|docx|doc|txt|md|markdown)$/i;
+
+/** Uploads a document; the server extracts its memories in the background. */
+export async function uploadDocument(_: State, f: FormData) {
   return act(async () => {
+    const file = f.get("file");
+    if (!(file instanceof File) || file.size === 0) return { error: "Choose a file to upload" };
+    if (!DOCUMENT_TYPES.test(file.name)) return { error: "Upload a PDF, Word (.docx or .doc), text (.txt) or Markdown (.md) file" };
+    if (file.size > 10 * 1024 * 1024) return { error: "The file is larger than 10 MB" };
     const target = s(f, "target") ?? "personal"; // "personal", "organization" or "workspace:<name>"
     const i = target.indexOf(":");
-    const [scope, workspace] = i < 0 ? [target, undefined] : [target.slice(0, i), target.slice(i + 1)];
-    const m = await api("/v1/memories", {
-      method: "POST",
-      body: {
-        title: s(f, "title"),
-        content: s(f, "content"),
-        kind: s(f, "kind"),
-        scope,
-        workspace,
-        origin: "USER_ASSERTED",
-        agent: "dashboard",
-      },
-    });
-    redirect(`/memories/${m.id}`);
+    const q = new URLSearchParams({ filename: file.name, scope: i < 0 ? target : target.slice(0, i) });
+    if (i >= 0) q.set("workspace", target.slice(i + 1));
+    const r = await apiUpload<{ chars: number; truncated: boolean }>(`/v1/documents?${q}`, file);
+    return `Uploaded ${file.name}. Its memories are being extracted; this list updates as they are saved.${
+      r.truncated ? " It is very long: only the first 240,000 characters are used." : ""
+    }`;
   });
 }
 

@@ -18,6 +18,7 @@ type Memory = {
   created_by: string | null;
   created_at: string;
   space: string;
+  source_document: { id: string; filename: string } | null;
 };
 
 
@@ -42,8 +43,14 @@ export default async function MemoryPage({ params }: { params: Promise<{ id: str
         <div className="body">{m.content}</div>
         <p className="small muted" style={{ marginTop: 12 }}>
           {m.created_by ?? "unknown"} · {new Date(m.created_at).toLocaleString()}
-          {m.source_agent && ` · via ${m.source_agent}`}
+          {m.source_agent && m.source_agent !== "document" && ` · via ${m.source_agent}`}
           {m.source_repo && ` · ${m.source_repo}`}
+          {m.source_document && (
+            <>
+              {" · from "}
+              <Link href={`/documents/${m.source_document.id}`}>{m.source_document.filename}</Link>
+            </>
+          )}
         </p>
         <p className="small">
           {m.supersedes_id && <Link href={`/memories/${m.supersedes_id}`}>← Previous version</Link>}

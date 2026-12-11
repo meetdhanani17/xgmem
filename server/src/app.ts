@@ -32,10 +32,12 @@ import { capture } from "./capture";
 import type { Ctx } from "./db";
 import { toHttp } from "./errors";
 import { mcpServer } from "./mcp";
+import * as docs from "./documents";
 import * as mem from "./memories";
 import * as kg from "./knowledge";
 import { closeGraph } from "./knowledge/graph";
 import { stopKnowledgeWorker } from "./knowledge/worker";
+import { stopDocumentWorker } from "./documents";
 import * as oauth from "./oauth";
 
 class AuthGuard implements CanActivate {
@@ -137,6 +139,11 @@ class MemoryController {
   @Put("memories/:id") update(@Caller() c: Ctx, @Param("id") id: string, @Body() b: unknown) { return mem.update(c, id, b); }
   @Delete("memories/:id") forget(@Caller() c: Ctx, @Param("id") id: string) { return mem.forget(c, id); }
 
+  // Document import: the file is the request body (application/octet-stream); the rest is in the query.
+  @Post("documents") @HttpCode(202) docUpload(@Caller() c: Ctx, @Query() q: Record<string, string>, @Body() b: unknown) { return docs.upload(c, q, b); }
+  @Get("documents") docList(@Caller() c: Ctx) { return docs.list(c); }
+  @Get("documents/:id") docGet(@Caller() c: Ctx, @Param("id") id: string) { return docs.get(c, id); }
+
   // Knowledge graph (FalkorDB): hybrid graph retrieval, claim history, documents. 503 when not enabled.
   @Get("knowledge/status") kgStatus(@Caller() c: Ctx) { return kg.status(c); }
   @Get("knowledge/search") kgSearch(@Caller() c: Ctx, @Query() q: Record<string, string>) { return kg.search(c, { ...q, query: q.q }); }
@@ -222,6 +229,7 @@ class AppModule implements OnApplicationShutdown {
   // process can exit (an open socket would keep it alive).
   async onApplicationShutdown() {
     stopKnowledgeWorker();
+    stopDocumentWorker();
     await closeGraph();
   }
 }
@@ -229,6 +237,7 @@ class AppModule implements OnApplicationShutdown {
 export async function createApp() {
   const app = await NestFactory.create<NestExpressApplication>(AppModule, { logger: ["error", "warn"], bodyParser: false });
   app.useBodyParser("json", { limit: "1mb" }); // capture chunks are capped at 200k characters
+  app.useBodyParser("raw", { type: "application/octet-stream", limit: "10mb" }); // document uploads (documents.MAX_BYTES)
   app.useBodyParser("urlencoded", { extended: false, limit: "16kb" }); // OAuth token requests are form-encoded
   // Browser-based MCP clients read discovery documents and call the token endpoint cross-origin.
   app.enableCors({ origin: true, methods: ["GET", "POST"], allowedHeaders: ["authorization", "content-type", "mcp-protocol-version"], exposedHeaders: ["WWW-Authenticate"] });

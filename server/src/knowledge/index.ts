@@ -174,7 +174,7 @@ export async function ingest(ctx: Ctx, input: unknown) {
 
 /** Queue and graph state of every space the caller can read. */
 export async function status(ctx: Ctx) {
-  if (!graphEnabled()) return { enabled: false, extraction: false, spaces: [] };
+  if (!graphEnabled()) return { enabled: false, extraction: extractionEnabled(), spaces: [] };
   return withUser(ctx, async (c) => {
     const ss = await spaces(c, ctx);
     const { rows } = await c.query(

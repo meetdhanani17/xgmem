@@ -1,8 +1,7 @@
 import Link from "next/link";
-import { saveMemory } from "@/app/actions";
-import { Form } from "@/components/Form";
-import { api, getMe, isAdmin } from "@/lib/api";
-import { KINDS, type Space, spaceHint, spaceName } from "@/lib/spaces";
+import { SpacePicker } from "@/components/SpacePicker";
+import { api } from "@/lib/api";
+import { pickable, type Space, spaceHint, spaceName } from "@/lib/spaces";
 
 type Memory = { id: string; title: string; content: string; kind: string; origin: string; space: string; created_at: string };
 
@@ -18,19 +17,20 @@ export default async function MemoriesPage({
   searchParams: Promise<{ q?: string; scope?: string; space?: string; workspace?: string }>;
 }) {
   const { q, scope = "all", space, workspace } = await searchParams;
-  const [me, spaces] = await Promise.all([getMe(), api<Space[]>("/v1/spaces")]);
-  const current =
-    spaces.find((s) => s.id === space) ?? spaces.find((s) => workspace && s.kind === "workspace" && s.name === workspace) ?? (q ? undefined : spaces[0]);
+  const spaces = await api<Space[]>("/v1/spaces");
+  const current = spaces.find((s) => s.id === space) ?? spaces.find((s) => workspace && s.kind === "workspace" && s.name === workspace);
   const memories = q
     ? await api<Memory[]>(`/v1/memories/search?q=${encodeURIComponent(q)}&${scopeQuery(scope)}&limit=30`)
-    : current
-      ? await api<Memory[]>(`/v1/memories?space=${current.id}&limit=50`)
-      : [];
-  const writable = spaces.filter((s) => s.space !== "organization" || isAdmin(me));
+    : await api<Memory[]>(`/v1/memories?${current ? `space=${current.id}&` : ""}limit=50`);
+  const options = pickable(spaces, (s) => (s.memories ?? 0) > 0, current?.id);
 
   return (
     <>
       <h1>Memories</h1>
+      <p className="muted">
+        What your AI assistants have learned while you work, and what was taken from documents you imported. To add more, connect an assistant or{" "}
+        <Link href="/documents">import a document</Link>.
+      </p>
       <form className="card row" action="/memories">
         <label className="grow">
           Search
@@ -40,36 +40,31 @@ export default async function MemoriesPage({
           In
           <select name="scope" defaultValue={scope}>
             <option value="all">Everything I can access</option>
-            <option value="personal">Private (only me)</option>
-            <option value="organization">Everyone in the organization</option>
-            {spaces
-              .filter((s) => s.kind === "workspace" || s.space.startsWith("workspace:"))
-              .map((s) => (
-                <option key={s.id} value={s.space}>
-                  {spaceName(s.space)}
+            {options.map((o) => {
+              const s = spaces.find((x) => x.id === o.id)!;
+              return (
+                <option key={o.id} value={s.space} title={o.hint}>
+                  {o.label}
                 </option>
-              ))}
+              );
+            })}
           </select>
         </label>
         <button type="submit">Search</button>
       </form>
 
-      {!q && (
-        <div className="spaces">
-          {spaces.map((s) => (
-            <Link key={s.id} href={`/memories?space=${s.id}`} className={s.id === current?.id ? "on" : ""} title={spaceHint(s.space)}>
-              {spaceName(s.space)}
-            </Link>
-          ))}
-        </div>
-      )}
-
       <div className="card">
         <div className="between">
-          <h2>{q ? `Results for “${q}”` : current ? `Latest in ${spaceName(current.space)}` : "No spaces"}</h2>
-          {q && <Link href="/memories">Clear search</Link>}
+          <h2>{q ? `Results for “${q}”` : current ? `Latest in ${spaceName(current.space)}` : "Latest memories"}</h2>
+          {q ? <Link href="/memories">Clear search</Link> : <SpacePicker options={options} value={current?.id ?? ""} allLabel="All my memories" />}
         </div>
-        {memories.length === 0 && <p className="muted">Nothing here yet.</p>}
+        {memories.length === 0 && (
+          <p className="muted">
+            {q ? "Nothing matches." : "No memories here yet. They appear as your AI assistants save what they learn, or when you "}
+            {!q && <Link href="/documents">import a document</Link>}
+            {!q && "."}
+          </p>
+        )}
         {memories.map((m) => (
           <div key={m.id} className="memory">
             <div className="between">
@@ -89,47 +84,6 @@ export default async function MemoriesPage({
           </div>
         ))}
       </div>
-
-      <details className="card">
-        <summary>
-          <strong>Add a memory</strong>
-        </summary>
-        <Form action={saveMemory} className="stack" >
-          <div className="stack" style={{ marginTop: 12 }}>
-            <div className="row">
-              <label className="grow">
-                Title
-                <input name="title" maxLength={200} required />
-              </label>
-              <label>
-                Kind
-                <select name="kind" defaultValue="note">
-                  {KINDS.map((k) => (
-                    <option key={k}>{k}</option>
-                  ))}
-                </select>
-              </label>
-              <label>
-                Save to
-                <select name="target" defaultValue="personal">
-                  {writable.map((s) => (
-                    <option key={s.id} value={s.space}>
-                      {spaceName(s.space)} ({spaceHint(s.space).toLowerCase()})
-                    </option>
-                  ))}
-                </select>
-              </label>
-            </div>
-            <label>
-              Content (never secrets, tokens or passwords)
-              <textarea name="content" maxLength={20000} required />
-            </label>
-            <div>
-              <button type="submit">Save memory</button>
-            </div>
-          </div>
-        </Form>
-      </details>
     </>
   );
 }

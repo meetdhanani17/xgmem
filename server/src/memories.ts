@@ -185,9 +185,15 @@ export function pick(all: Space[], scope: string, projectId: string | null): Spa
 }
 
 export async function listSpaces(ctx: Ctx) {
-  return withUser(ctx, async (c) =>
-    (await spaces(c, ctx)).map((s) => ({ id: s.id, space: label(s), kind: s.kind === "project" ? "workspace" : s.kind, name: s.project }))
-  );
+  return withUser(ctx, async (c) => {
+    const all = await spaces(c, ctx);
+    const counts = await c.query(
+      "SELECT space_id, count(*)::int AS n FROM memories WHERE space_id = ANY($1::uuid[]) AND status = 'active' GROUP BY space_id",
+      [all.map((s) => s.id)]
+    );
+    const n = new Map(counts.rows.map((r) => [r.space_id, r.n as number]));
+    return all.map((s) => ({ id: s.id, space: label(s), kind: s.kind === "project" ? "workspace" : s.kind, name: s.project, memories: n.get(s.id) ?? 0 }));
+  });
 }
 
 /** Secret removal for a title/content pair; reports what was removed so callers can tell the user. */
@@ -319,28 +325,32 @@ export async function search(ctx: Ctx, input: unknown) {
   });
 }
 
-/** Newest active memories in one readable space, for browsing. Page with `before` (a created_at). */
+/** Newest active memories in one readable space, or in all of them when `space` is left out, for
+ * browsing. Page with `before` (a created_at). */
 export async function list(ctx: Ctx, input: unknown) {
   const a = z
-    .object({ space: z.uuid(), limit: z.coerce.number().int().min(1).max(100).default(30), before: z.iso.datetime({ offset: true }).optional() })
+    .object({ space: z.uuid().optional(), limit: z.coerce.number().int().min(1).max(100).default(30), before: z.iso.datetime({ offset: true }).optional() })
     .parse(input);
   return withUser(ctx, async (c) => {
-    const space = (await spaces(c, ctx)).find((s) => s.id === a.space);
-    if (!space) throw new NotFoundException("Space not found or not accessible");
+    const all = await spaces(c, ctx);
+    const chosen = a.space ? all.filter((s) => s.id === a.space) : all;
+    if (a.space && !chosen.length) throw new NotFoundException("Space not found or not accessible");
+    const byId = new Map(chosen.map((s) => [s.id, s]));
     const { rows } = await c.query(
-      `SELECT id, title, content, kind, origin, created_at FROM memories
-        WHERE space_id = $1 AND status = 'active' AND ($2::timestamptz IS NULL OR created_at < $2)
+      `SELECT id, space_id, title, content, kind, origin, created_at FROM memories
+        WHERE space_id = ANY($1::uuid[]) AND status = 'active' AND ($2::timestamptz IS NULL OR created_at < $2)
         ORDER BY created_at DESC LIMIT $3`,
-      [space.id, a.before ?? null, a.limit]
+      [[...byId.keys()], a.before ?? null, a.limit]
     );
-    return rows.map((r) => ({ ...r, space: label(space) }));
+    return rows.map(({ space_id, ...r }) => ({ ...r, space: label(byId.get(space_id)!) }));
   });
 }
 
 const GET_SQL = `
 SELECT m.id, m.space_id, m.title, m.content, m.kind, m.origin, m.status, m.supersedes_id,
        (SELECT n.id FROM memories n WHERE n.supersedes_id = m.id) AS superseded_by,
-       m.source_agent, m.source_repo, u.email AS created_by, m.created_at
+       m.source_agent, m.source_repo, u.email AS created_by, m.created_at,
+       (SELECT json_build_object('id', d.id, 'filename', d.filename) FROM document_imports d WHERE d.id = m.source_document) AS source_document
   FROM memories m LEFT JOIN users u ON u.id = m.created_by
  WHERE m.id = $1 AND m.space_id IN (SELECT xg_spaces($2, $3, $4))`;
 

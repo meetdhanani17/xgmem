@@ -149,14 +149,6 @@ tr:last-child td { border-bottom: 0; }
 .memory a { color: var(--text); font-weight: 500; }
 .memory a:hover { color: var(--accent-text); }
 .memory .content { white-space: pre-wrap; color: var(--muted); margin-top: 4px; max-height: 4.6em; overflow: hidden; }
-.spaces { display: flex; gap: 0; flex-wrap: wrap; margin-bottom: 20px; border-bottom: 1px solid var(--line); }
-.spaces a {
-  font-family: var(--mono); font-size: 12px; letter-spacing: 0.04em; text-transform: uppercase;
-  padding: 9px 14px; margin-bottom: -1px; color: var(--muted); border-bottom: 2px solid transparent;
-  transition: color var(--ease), border-color var(--ease);
-}
-.spaces a:hover { color: var(--text); text-decoration: none; }
-.spaces a.on { color: var(--text); border-bottom-color: var(--accent); }
 .body { white-space: pre-wrap; color: var(--text); }
 
 /* small screens: sidebar becomes a top bar (brand + sign out, then a scrolling nav row) */
@@ -206,3 +198,6 @@ tr:last-child td { border-bottom: 0; }
 .sources { list-style: none; margin: 4px 0 0; padding: 0; font-size: 13px; }
 .sources li { padding: 2px 0; }
 .sources q { display: block; color: var(--muted); font-style: italic; margin-left: 12px; }
+.picker { flex-direction: row; align-items: center; gap: 8px; font-weight: 400; color: var(--muted); }
+.picker select { width: auto; min-width: 180px; height: 34px; }
+.card > .between:first-child { margin-bottom: 8px; }

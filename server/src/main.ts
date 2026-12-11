@@ -3,6 +3,7 @@ import { bootstrap, issueToken } from "./admin";
 import { createApp } from "./app";
 import { startWorker } from "./capture";
 import { startKnowledgeWorker } from "./knowledge/worker";
+import { startDocumentWorker } from "./documents";
 import { assertSafeRole, migrate, pool, tx } from "./db";
 import { warmModel } from "./embed";
 import { webLink } from "./mail";
@@ -66,6 +67,7 @@ async function main() {
   console.log(`xgmem-server listening on :${port}`);
   startWorker();
   startKnowledgeWorker();
+  startDocumentWorker();
 }
 
 main().catch((e) => {

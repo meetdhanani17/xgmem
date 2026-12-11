@@ -1,7 +1,8 @@
 import Link from "next/link";
 import { api } from "@/lib/api";
 import { typeLabel } from "@/lib/knowledge";
-import { type Space, spaceHint, spaceName } from "@/lib/spaces";
+import { SpacePicker } from "@/components/SpacePicker";
+import { pickable, type Space } from "@/lib/spaces";
 
 type Status = {
   enabled: boolean;
@@ -34,7 +35,13 @@ export default async function KnowledgePage({
       </>
     );
 
-  const current = spaces.find((s) => s.id === space) ?? spaces.find((s) => workspace && s.kind === "workspace" && s.name === workspace) ?? spaces[0];
+  const inGraph = (s: Space) => (status.spaces.find((x) => x.id === s.id)?.sources ?? 0) > 0;
+  const current =
+    spaces.find((s) => s.id === space) ??
+    spaces.find((s) => workspace && s.kind === "workspace" && s.name === workspace) ??
+    spaces.find(inGraph) ??
+    spaces[0];
+  const options = pickable(spaces, inGraph, current?.id);
   const state = status.spaces.find((s) => s.id === current?.id);
   const offset = Math.max(0, (Number(page) || 1) - 1) * PAGE;
   const params = new URLSearchParams({ space: current?.id ?? "", limit: String(PAGE), offset: String(offset) });
@@ -52,12 +59,9 @@ export default async function KnowledgePage({
         and where sources disagree.
       </p>
 
-      <div className="spaces">
-        {spaces.map((s) => (
-          <Link key={s.id} href={`/knowledge?space=${s.id}`} className={s.id === current?.id ? "on" : ""} title={spaceHint(s.space)}>
-            {spaceName(s.space)}
-          </Link>
-        ))}
+      <div className="between" style={{ marginBottom: 20 }}>
+        <span />
+        <SpacePicker options={options} value={current?.id ?? ""} />
       </div>
 
       {!status.extraction && (

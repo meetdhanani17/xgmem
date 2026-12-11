@@ -41,6 +41,22 @@ export async function api<T = any>(path: string, init: Init = {}): Promise<T> {
   return data as T;
 }
 
+/** Sends a file as the raw request body (the API reads the rest from the query string). */
+export async function apiUpload<T = any>(path: string, file: Blob): Promise<T> {
+  const session = (await cookies()).get(COOKIE)?.value;
+  if (!session) redirect("/login");
+  const res = await fetch(API + path, {
+    method: "POST",
+    headers: { "content-type": "application/octet-stream", authorization: `Bearer ${session}` },
+    body: Buffer.from(await file.arrayBuffer()),
+    cache: "no-store",
+  });
+  const data = await res.json().catch(() => null);
+  if (res.status === 401) redirect("/login?expired=1");
+  if (!res.ok) throw new ApiError(res.status, data?.message ?? res.statusText);
+  return data as T;
+}
+
 export async function setSession(token: string, expiresAt: string) {
   (await cookies()).set(COOKIE, token, {
     httpOnly: true,
