@@ -1,4 +1,4 @@
-# Production: Postgres + API/MCP server. nginx on the host provides HTTPS (see nginx.conf).
+# Production: Postgres, FalkorDB (knowledge graph) and the API/MCP server. nginx on the host provides HTTPS (see nginx.conf).
 # The dashboard (../web) is deployed separately, on Vercel; see README.md.
 #   cp .env.example .env   # edit it
 #   docker compose up -d --build
@@ -20,12 +20,31 @@ services:
       interval: 2s
       retries: 30
 
+  # Knowledge graph: the serving projection, rebuildable from Postgres. Pinned (never deploy `latest`).
+  # AOF persistence; noeviction, so a full memory fails writes loudly instead of dropping graph data;
+  # a password; no published port; no bundled browser UI.
+  falkordb:
+    image: falkordb/falkordb:6.2.1
+    restart: unless-stopped
+    environment:
+      BROWSER: "0"
+      VALKEY_ARGS: --appendonly yes --maxmemory-policy noeviction --requirepass ${XGMEM_FALKORDB_PASSWORD:?set XGMEM_FALKORDB_PASSWORD in .env}
+      FALKORDB_ARGS: MAX_QUEUED_QUERIES 25 TIMEOUT 1000 RESULTSET_SIZE 10000
+      REDISCLI_AUTH: ${XGMEM_FALKORDB_PASSWORD}
+    volumes:
+      - falkordata:/var/lib/falkordb/data
+    healthcheck:
+      test: ["CMD-SHELL", "redis-cli PING | grep -q PONG"]
+      interval: 2s
+      retries: 30
+
   server:
     build: ../server
     image: xgmem-server
     restart: unless-stopped
     depends_on:
       db: { condition: service_healthy }
+      falkordb: { condition: service_healthy }
     environment:
       DATABASE_URL: postgres://xgmem:${XGMEM_DB_PASSWORD}@db:5432/xgmem
       XGMEM_ORG: ${XGMEM_ORG:-xgmem}
@@ -44,8 +63,12 @@ services:
       XGMEM_MIN_SIMILARITY: ${XGMEM_MIN_SIMILARITY:-}
       # This API's public address: the OAuth issuer that ChatGPT / grok.com / Claude.ai connectors discover.
       XGMEM_PUBLIC_URL: ${XGMEM_PUBLIC_URL:-}
+      # Knowledge graph. Needs the engine in ../server/engine at build time (see README.md); without it the
+      # graph stays off and everything else works.
+      XGMEM_FALKORDB_URL: redis://:${XGMEM_FALKORDB_PASSWORD}@falkordb:6379
     # Localhost only: nginx on this machine terminates TLS and proxies to it (see nginx.conf).
     ports: ["127.0.0.1:${XGMEM_PORT:-3000}:3000"]
 
 volumes:
   pgdata:
+  falkordata:

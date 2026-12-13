@@ -12,6 +12,7 @@ import {
   setSession,
   webOrigin,
 } from "@/lib/api";
+import { uploadMaxMb } from "@/lib/documents";
 import { setupPrompt } from "@/lib/setupPrompt";
 
 export type State = {
@@ -379,7 +380,7 @@ export async function uploadDocument(_: State, f: FormData) {
     const file = f.get("file");
     if (!(file instanceof File) || file.size === 0) return { error: "Choose a file to upload" };
     if (!DOCUMENT_TYPES.test(file.name)) return { error: "Upload a PDF, Word (.docx or .doc), text (.txt) or Markdown (.md) file" };
-    if (file.size > 10 * 1024 * 1024) return { error: "The file is larger than 10 MB" };
+    if (file.size > uploadMaxMb() * 1024 * 1024) return { error: `The file is larger than ${uploadMaxMb()} MB` };
     const target = s(f, "target") ?? "personal"; // "personal", "organization" or "workspace:<name>"
     const i = target.indexOf(":");
     const q = new URLSearchParams({ filename: file.name, scope: i < 0 ? target : target.slice(0, i) });

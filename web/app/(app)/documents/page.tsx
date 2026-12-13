@@ -3,7 +3,7 @@ import { uploadDocument } from "@/app/actions";
 import { AutoRefresh } from "@/components/AutoRefresh";
 import { Form } from "@/components/Form";
 import { api, getMe, isAdmin } from "@/lib/api";
-import { type DocumentImport, progress, running, size } from "@/lib/documents";
+import { type DocumentImport, progress, running, size, uploadMaxMb } from "@/lib/documents";
 import { isWorkspace, type Space, spaceHint, spaceName } from "@/lib/spaces";
 
 export default async function DocumentsPage({ searchParams }: { searchParams: Promise<{ workspace?: string }> }) {
@@ -40,7 +40,7 @@ export default async function DocumentsPage({ searchParams }: { searchParams: Pr
           <Form action={uploadDocument}>
             <div className="row">
               <label className="grow">
-                File (PDF, Word .docx or .doc, .txt or .md; up to 10 MB)
+                File (PDF, Word .docx or .doc, .txt or .md; up to {uploadMaxMb()} MB)
                 <input type="file" name="file" accept=".pdf,.docx,.doc,.txt,.md,.markdown,application/pdf,text/plain,text/markdown" required />
               </label>
               <label>
