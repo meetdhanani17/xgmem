@@ -39,15 +39,16 @@
 5. Check: `curl https://api.xgmem.meetdhanani.com/health` returns `{"ok":true}`, and
    `docker compose logs server | grep -i knowledge` shows no "knowledge engine" error (the graph is on).
 
-6. Memories saved before the knowledge graph was on are not in it yet. Rebuild each space once (as the
-   admin, with an API token from the dashboard; each memory then costs one LLM call):
+6. Memories saved before the knowledge graph was on are added by the daily check
+   (`XGMEM_GRAPH_SYNC_HOURS`, first run 5 minutes after start, up to `XGMEM_GRAPH_SYNC_MAX` per run, every
+   user and workspace). To run it now instead of waiting:
 
    ```sh
-   T=<api token>; A=https://api.xgmem.meetdhanani.com
-   for s in $(curl -s -H "Authorization: Bearer $T" $A/v1/spaces | jq -r '.[].id'); do
-     curl -s -X POST -H "Authorization: Bearer $T" -H 'content-type: application/json' -d "{\"space\":\"$s\"}" $A/v1/knowledge/rebuild; echo
-   done
+   docker compose exec server node dist/graph-sync.js
    ```
+
+   It only queues the work; the server then processes it at `XGMEM_EXTRACT_PER_MINUTE` LLM calls a minute.
+   The Knowledge page shows when the last check ran and what it found.
 
 ## Dashboard (Vercel)
 

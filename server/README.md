@@ -193,6 +193,11 @@ stay the primary record. The graph turns them
 into knowledge that can be reconciled: what is true now, what changed and when, which sources say so,
 and where they disagree.
 
+New and changed memories reach the graph within seconds. A daily check (`XGMEM_GRAPH_SYNC_HOURS`,
+default 24; `npm run graph:sync` runs it now) repairs what that misses, in every space: memories with no
+graph entry yet, sources extracted without an LLM (once a key is set) or by an older extractor, and
+failed updates. At most `XGMEM_GRAPH_SYNC_MAX` (1000) are queued per run, since each costs an LLM call.
+
 ```
 memory save/update/approve/forget, POST /v1/knowledge/ingest
   │  same transaction: kg_sources (original text) + kg_events (outbox)            Postgres

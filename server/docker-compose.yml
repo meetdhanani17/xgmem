@@ -62,6 +62,8 @@ services:
       XGMEM_PUBLIC_URL: ${XGMEM_PUBLIC_URL:-} # this API's public address (OAuth issuer); empty = from request headers
       # Knowledge graph. Unset = the bundled falkordb service; set XGMEM_FALKORDB_URL= (empty) in .env to turn it off.
       XGMEM_FALKORDB_URL: ${XGMEM_FALKORDB_URL-redis://:${XGMEM_FALKORDB_PASSWORD:-falkordb}@falkordb:6379}
+      XGMEM_GRAPH_SYNC_HOURS: ${XGMEM_GRAPH_SYNC_HOURS:-24} # daily check for memories missing from the graph; 0 = off
+      XGMEM_GRAPH_SYNC_MAX: ${XGMEM_GRAPH_SYNC_MAX:-1000} # at most this many queued per run (one LLM call each)
     ports: ["${XGMEM_PORT:-3000}:3000"]
 
 volumes:
