@@ -38,6 +38,7 @@ import * as kg from "./knowledge";
 import { closeGraph } from "./knowledge/graph";
 import { stopKnowledgeWorker } from "./knowledge/worker";
 import { stopDocumentWorker } from "./documents";
+import { stopGraphSync } from "./knowledge/sync";
 import * as oauth from "./oauth";
 
 class AuthGuard implements CanActivate {
@@ -231,6 +232,7 @@ class AppModule implements OnApplicationShutdown {
   async onApplicationShutdown() {
     stopKnowledgeWorker();
     stopDocumentWorker();
+    stopGraphSync();
     await closeGraph();
   }
 }

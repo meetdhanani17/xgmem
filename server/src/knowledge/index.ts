@@ -6,6 +6,7 @@ import { extractionEnabled } from "../llm";
 import { clean, label, locationKeys, normalizeWhere, pick, resolveProject, type Space, spaces, targetSpace, Where } from "../memories";
 import { dropGraph, graph, graphEnabled, graphExists, partitionFor, toVector } from "./graph";
 import { recordSource } from "./ledger";
+import { lastSync } from "./sync";
 import { claimHistory, entityDetail, graphView, listEntities, type RankedClaim, retrieveGraph } from "./retrieve";
 
 // The knowledge API: hybrid graph retrieval, entity and claim history, document ingestion, status
@@ -209,7 +210,7 @@ export async function status(ctx: Ctx) {
     );
     const byId = new Map(ss.map((s) => [s.id, s]));
     // extraction: whether an LLM turns sources into facts; without one the graph holds only text and identifiers.
-    return { enabled: true, extraction: extractionEnabled(), spaces: rows.map((r) => ({ ...r, revision: Number(r.revision), space: label(byId.get(r.id)!) })) };
+    return { enabled: true, extraction: extractionEnabled(), lastSync: await lastSync(), spaces: rows.map((r) => ({ ...r, revision: Number(r.revision), space: label(byId.get(r.id)!) })) };
   });
 }
 

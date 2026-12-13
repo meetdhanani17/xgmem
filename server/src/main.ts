@@ -4,6 +4,7 @@ import { createApp } from "./app";
 import { startWorker } from "./capture";
 import { startKnowledgeWorker } from "./knowledge/worker";
 import { startDocumentWorker } from "./documents";
+import { startGraphSync } from "./knowledge/sync";
 import { assertSafeRole, migrate, pool, tx } from "./db";
 import { warmModel } from "./embed";
 import { webLink } from "./mail";
@@ -68,6 +69,7 @@ async function main() {
   startWorker();
   startKnowledgeWorker();
   startDocumentWorker();
+  startGraphSync();
 }
 
 main().catch((e) => {

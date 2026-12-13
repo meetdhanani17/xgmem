@@ -8,6 +8,7 @@ import { pickable, type Space } from "@/lib/spaces";
 type Status = {
   enabled: boolean;
   extraction: boolean;
+  lastSync: { finished_at: string; backfilled: number; reextracted: number; retried: number; error: string | null } | null;
   spaces: { id: string; has_graph: boolean; pending: number; dead: number; sources: number; last_error: string | null }[];
 };
 type Entity = { id: string; name: string; type: string; claims: number; current: number; disputed: number; replaced: number; mentions: number };
@@ -195,6 +196,17 @@ export default async function KnowledgePage({
           )}
         </div>
       )}
+      <p className="small muted">
+        New memories are added to the graph within seconds; a daily check also adds anything that was missed.
+        {status.lastSync &&
+          ` Last check: ${new Date(status.lastSync.finished_at).toLocaleString()}${
+            status.lastSync.error
+              ? " (failed)"
+              : status.lastSync.backfilled + status.lastSync.reextracted + status.lastSync.retried
+                ? `, ${status.lastSync.backfilled} added, ${status.lastSync.reextracted} re-read, ${status.lastSync.retried} retried.`
+                : ", nothing was missing."
+          }`}
+      </p>
     </>
   );
 }

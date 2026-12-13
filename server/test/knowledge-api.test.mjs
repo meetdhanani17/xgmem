@@ -212,5 +212,36 @@ test("knowledge graph API", { skip }, async (t) => {
   assert.equal(mine.pending, 0);
   assert.equal(mine.dead, 0);
   assert.ok(mine.revision > 0);
+
+  // ---- daily sync: a memory missing from the graph (saved while it was off), a source extracted without
+  // an LLM, and a failed event are all repaired by one run
+  const { syncGraph } = require("../dist/knowledge/sync.js");
+  const asWorkerSql = async (sql, params) => {
+    const c = await pool.connect();
+    try {
+      await c.query("BEGIN");
+      await c.query("SELECT set_config('app.kg_worker', 'on', true)");
+      const r = await c.query(sql, params);
+      await c.query("COMMIT");
+      return r;
+    } finally {
+      c.release();
+    }
+  };
+  llm.replies["Saved while the graph was off"] = { entities: [{ name: "Orbit CRM", type: "PRODUCT", aliases: [] }], claims: [{ subject: "Orbit CRM", predicate: "renewal_date", object: "2027-04-30", cardinality: "one", confidence: 0.9, importance: 7 }] };
+  const offline = (await carol("POST", "/v1/memories", { project: "infra", title: "Saved while the graph was off", content: "Orbit CRM renews on 2027-04-30." })).body.id;
+  await asWorkerSql("DELETE FROM kg_events WHERE source_id = $1", [offline]);
+  await asWorkerSql("DELETE FROM kg_sources WHERE id = $1", [offline]);
+  await asWorkerSql("UPDATE kg_sources SET extraction_model = NULL WHERE id = $1", [other]); // a current memory
+  await pool.query("UPDATE kg_events SET status = 'dead', attempts = 5 WHERE source_id = $1", [late]);
+  const sync = await syncGraph({ spaces: [spaceId] });
+  assert.deepEqual(sync, { backfilled: 1, reextracted: 1, retried: 1 });
+  assert.deepEqual(await syncGraph({ spaces: [spaceId] }), { backfilled: 0, reextracted: 0, retried: 0 }); // nothing left to repair
+  await drain();
+  r = await carol("GET", `/v1/knowledge/search?q=${q("when does Orbit CRM renew")}&project=infra`);
+  assert.ok(r.body.claims.some((x) => x.entity.name === "Orbit CRM" && x.value === "2027-04-30"), JSON.stringify(r.body.claims.map((x) => x.value)));
+  const st2 = await carol("GET", "/v1/knowledge/status");
+  assert.equal(st2.body.spaces.find((s) => s.id === spaceId).dead, 0);
+  assert.equal(st2.body.lastSync.backfilled, 0); // the last run had nothing to do
   void other;
 });

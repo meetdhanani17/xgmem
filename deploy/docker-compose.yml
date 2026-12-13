@@ -66,6 +66,10 @@ services:
       # Knowledge graph. Needs the engine in ../server/engine at build time (see README.md); without it the
       # graph stays off and everything else works.
       XGMEM_FALKORDB_URL: redis://:${XGMEM_FALKORDB_PASSWORD}@falkordb:6379
+      # Daily check that adds memories missing from the graph and retries failures (hours; 0 = off), and
+      # how many it queues per run at most (each costs an LLM call).
+      XGMEM_GRAPH_SYNC_HOURS: ${XGMEM_GRAPH_SYNC_HOURS:-24}
+      XGMEM_GRAPH_SYNC_MAX: ${XGMEM_GRAPH_SYNC_MAX:-1000}
     # Localhost only: nginx on this machine terminates TLS and proxies to it (see nginx.conf).
     ports: ["127.0.0.1:${XGMEM_PORT:-3000}:3000"]
 
