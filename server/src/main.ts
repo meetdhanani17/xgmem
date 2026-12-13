@@ -2,6 +2,8 @@ import "reflect-metadata";
 import { bootstrap, issueToken } from "./admin";
 import { createApp } from "./app";
 import { startWorker } from "./capture";
+import { startKnowledgeWorker } from "./knowledge/worker";
+import { startDocumentWorker } from "./documents";
 import { assertSafeRole, migrate, pool, tx } from "./db";
 import { warmModel } from "./embed";
 import { webLink } from "./mail";
@@ -64,6 +66,8 @@ async function main() {
   await app.listen(port, process.env.HOST ?? "0.0.0.0");
   console.log(`xgmem-server listening on :${port}`);
   startWorker();
+  startKnowledgeWorker();
+  startDocumentWorker();
 }
 
 main().catch((e) => {

@@ -3,51 +3,58 @@ import type { PoolClient } from "pg";
 import { z } from "zod";
 import { audit, type Ctx, withUser } from "./db";
 import { embed, embedMemory } from "./embed";
+import { recordForget, recordMemory } from "./knowledge/ledger";
 import { redact, stripPrivate } from "./redact";
 
-const KINDS = ["note", "decision", "convention", "preference", "fact", "gotcha"] as const;
+// Generic kinds for any kind of team (engineering, marketing, sales, HR, support...). convention and
+// gotcha are the original engineering kinds: still accepted and stored, no longer offered by default.
+export const KINDS = ["note", "fact", "decision", "preference", "person", "task", "convention", "gotcha"] as const;
+const KIND_HELP =
+  "note: anything else. fact: something true about the work, a client, a product or a process. decision: a choice made and why. preference: how someone likes things done. person: who someone is and what they handle. task: something to do or follow up on.";
 const id = z.uuid();
 
-// Where the agent is working. `repo` is a git remote URL; the server maps it to a project.
-// Neither is trusted: membership of the resolved project is always checked.
-const Where = z.object({
-  project: z.string().max(200).optional().describe("Project name or id."),
+// Where the caller is working. A workspace groups the memories of one client, campaign, team,
+// product or codebase (stored as a project). `repo` is a git remote URL; the server maps it to its
+// workspace. Neither is trusted: membership of the resolved workspace is always checked.
+export const Where = z.object({
+  workspace: z.string().max(200).optional().describe("Workspace name or id: a client, campaign, team, product or codebase."),
+  project: z.string().max(200).optional().describe("Older name for `workspace`; same meaning."),
   repo: z
     .string()
     .max(500)
     .optional()
-    .describe("Git remote of the current repository (output of `git remote get-url origin`). Resolves the project."),
+    .describe("Coding agents only: git remote of the current repository (output of `git remote get-url origin`). Resolves its workspace."),
 });
 
 export const SaveInput = Where.extend({
   title: z.string().trim().min(1).max(200).describe("Short, specific title."),
   content: z.string().trim().min(1).max(20000).describe("The memory: specific facts, names, paths, reasons. Never secrets."),
-  kind: z.enum(KINDS).default("note"),
+  kind: z.enum(KINDS).default("note").describe(KIND_HELP),
   scope: z
-    .enum(["personal", "organization", "project"])
+    .enum(["personal", "organization", "workspace", "project"])
     .optional()
     .describe(
-      "Default: personal for kind=preference; otherwise project when the repo/project resolves, else personal. Organization needs an org admin."
+      "personal: only you. organization: everyone in the organization (needs an org admin). workspace: members of the current workspace. Default: personal for kind=preference; otherwise workspace when one is given or resolved, else personal."
     ),
   applies_to: z
-    .enum(["everywhere", "this_project"])
+    .enum(["everywhere", "this_workspace", "this_project"])
     .optional()
     .describe(
-      "Personal memories only. everywhere: reusable know-how (your style, techniques, tools, preferences), shown in every project. this_project: about the current repo/project only, never shown elsewhere. Default: everywhere for preferences or when no repo/project is given, else this_project."
+      "Personal memories only. everywhere: reusable know-how (your style, techniques, tools, preferences), shown in every workspace. this_workspace: about the current workspace only, never shown elsewhere. Default: everywhere for preferences or when no workspace is given, else this_workspace."
     ),
   origin: z
     .enum(["USER_ASSERTED", "REPOSITORY_VERIFIED", "AGENT_INFERRED"])
     .default("AGENT_INFERRED")
-    .describe("USER_ASSERTED if the user stated it, REPOSITORY_VERIFIED if checked against the code, else AGENT_INFERRED."),
+    .describe("USER_ASSERTED if the user stated it, REPOSITORY_VERIFIED if checked against the source (code, document, record), else AGENT_INFERRED."),
   agent: z.string().max(100).optional().describe("Agent name, e.g. codex or cursor."),
 });
 
 export const SearchInput = Where.extend({
   query: z.string().trim().min(1).max(2000),
   scope: z
-    .enum(["default", "personal", "organization", "project", "all"])
+    .enum(["default", "personal", "organization", "workspace", "project", "all"])
     .default("default")
-    .describe("default: personal + organization + current project. all: every space you can access (cross-project)."),
+    .describe("default: personal + organization + current workspace. workspace: the current workspace only. all: everything you can access, across workspaces."),
   limit: z.coerce.number().int().min(1).max(50).default(10),
 });
 
@@ -55,12 +62,26 @@ export const UpdateInput = z
   .object({
     title: z.string().trim().min(1).max(200).optional(),
     content: z.string().trim().min(1).max(20000).optional(),
-    kind: z.enum(KINDS).optional(),
+    kind: z.enum(KINDS).optional().describe(KIND_HELP),
   })
   .refine((a) => a.title || a.content || a.kind, "Give at least one of title, content, kind");
 
-type Space = { id: string; kind: "personal" | "organization" | "project"; project_id: string | null; project: string | null };
-const label = (s: Space) => (s.kind === "project" ? `project:${s.project}` : s.kind);
+export type Space = { id: string; kind: "personal" | "organization" | "project"; project_id: string | null; project: string | null };
+export const label = (s: Space) => (s.kind === "project" ? `workspace:${s.project}` : s.kind);
+
+/** The newer names (workspace, this_workspace) mapped to the stored ones (project, this_project). */
+export function normalizeWhere<T extends { workspace?: string; project?: string; scope?: string; applies_to?: string }>(a: T) {
+  return {
+    ...a,
+    project: a.workspace ?? a.project,
+    scope: a.scope === "workspace" ? "project" : a.scope,
+    applies_to: a.applies_to === "this_workspace" ? "this_project" : a.applies_to,
+  } as unknown as Omit<T, "scope" | "applies_to"> & {
+    project?: string;
+    scope: Exclude<T["scope"], "workspace">;
+    applies_to: Exclude<T["applies_to"], "this_workspace">;
+  };
+}
 
 /** github.com/org/repo from https, ssh and scp-style remotes, with credentials, port and .git dropped. */
 export const normalizeRemote = (r: string) =>
@@ -85,7 +106,7 @@ export async function writeChunks(c: PoolClient, memoryId: string, spaceId: stri
   );
 }
 
-const notAccessible = () => new NotFoundException("Project not found or not accessible");
+const notAccessible = () => new NotFoundException("Workspace not found or not accessible");
 
 /** The project a remote is registered to. Exact match first; otherwise the same owner/repo path
  * under any host, if exactly one project has it: covers ssh host aliases (git@github-work:org/repo,
@@ -105,28 +126,26 @@ async function projectOfRepo(c: PoolClient, ctx: Ctx, repo: string): Promise<str
 
 /** For telling the agent and user that a repo is not mapped to a project (instead of failing silently). */
 export const unregisteredRepoNotice = (repo: string) =>
-  `Repository ${normalizeRemote(repo)} is not registered to any xgmem project, so project memories are not included and saves go to personal. Create the project with the create_project tool (org owner/admin), or add the repository on the dashboard under Projects.`;
+  `Repository ${normalizeRemote(repo)} is not linked to any xgmem workspace, so workspace memories are not included and saves go to personal. Create the workspace with the create_workspace tool (org owner/admin), or link the repository on the dashboard under Workspaces.`;
 
 export async function repoRegistered(ctx: Ctx, repo: string) {
   return withUser(ctx, async (c) => (await projectOfRepo(c, ctx, repo)) !== null);
 }
 
-async function resolveProject(c: PoolClient, ctx: Ctx, w: z.infer<typeof Where>): Promise<string | null> {
+export async function resolveProject(c: PoolClient, ctx: Ctx, w: z.infer<typeof Where>): Promise<string | null> {
   if (w.repo) {
     const id = await projectOfRepo(c, ctx, w.repo);
     if (id) return id;
   }
-  if (!w.project) return null; // unregistered repo: work without project context
-  const r = await c.query("SELECT id FROM projects WHERE organization_id = $1 AND (name = $2 OR id::text = $2)", [
-    ctx.orgId,
-    w.project,
-  ]);
+  const name = w.workspace ?? w.project;
+  if (!name) return null; // unregistered repo: work without workspace context
+  const r = await c.query("SELECT id FROM projects WHERE organization_id = $1 AND (name = $2 OR id::text = $2)", [ctx.orgId, name]);
   if (!r.rows[0]) throw notAccessible();
   return r.rows[0].id;
 }
 
 /** Context keys of where the agent is working: personal memories tied to any of them are in scope. */
-async function locationKeys(c: PoolClient, w: z.infer<typeof Where>, projectId: string | null): Promise<string[]> {
+export async function locationKeys(c: PoolClient, w: z.infer<typeof Where>, projectId: string | null): Promise<string[]> {
   const keys: string[] = [];
   if (w.repo) keys.push(`repo:${normalizeRemote(w.repo)}`);
   if (projectId) {
@@ -148,7 +167,7 @@ export async function spaces(c: PoolClient, ctx: Ctx, writable = false): Promise
   return rows;
 }
 
-function pick(all: Space[], scope: string, projectId: string | null): Space[] {
+export function pick(all: Space[], scope: string, projectId: string | null): Space[] {
   const project = all.find((s) => s.project_id === projectId);
   // Resolved, but the caller is not a member. Same message as "doesn't exist".
   if (projectId && !project && (scope === "project" || scope === "default")) throw notAccessible();
@@ -156,7 +175,7 @@ function pick(all: Space[], scope: string, projectId: string | null): Space[] {
     case "all":
       return all;
     case "project":
-      if (!project) throw new NotFoundException("No project given: pass `repo` or `project`");
+      if (!project) throw new NotFoundException("No workspace given: pass `workspace` (or `repo`)");
       return [project];
     case "default":
       return all.filter((s) => s.kind !== "project" || s === project);
@@ -166,7 +185,15 @@ function pick(all: Space[], scope: string, projectId: string | null): Space[] {
 }
 
 export async function listSpaces(ctx: Ctx) {
-  return withUser(ctx, async (c) => (await spaces(c, ctx)).map((s) => ({ id: s.id, space: label(s) })));
+  return withUser(ctx, async (c) => {
+    const all = await spaces(c, ctx);
+    const counts = await c.query(
+      "SELECT space_id, count(*)::int AS n FROM memories WHERE space_id = ANY($1::uuid[]) AND status = 'active' GROUP BY space_id",
+      [all.map((s) => s.id)]
+    );
+    const n = new Map(counts.rows.map((r) => [r.space_id, r.n as number]));
+    return all.map((s) => ({ id: s.id, space: label(s), kind: s.kind === "project" ? "workspace" : s.kind, name: s.project, memories: n.get(s.id) ?? 0 }));
+  });
 }
 
 /** Secret removal for a title/content pair; reports what was removed so callers can tell the user. */
@@ -178,24 +205,33 @@ export function clean(title: string, content: string) {
   return { title: t.text, content: c.text, redacted: Object.keys(found).length ? found : undefined };
 }
 
+/** The writable space a new memory (or document) goes to, and the personal `context` it applies in. */
+export async function targetSpace(
+  c: PoolClient,
+  ctx: Ctx,
+  a: z.infer<typeof Where> & { kind?: string; scope?: "personal" | "organization" | "project"; applies_to?: "everywhere" | "this_project" }
+) {
+  const projectId = await resolveProject(c, ctx, a);
+  const scope = a.scope ?? (a.kind === "preference" ? "personal" : projectId ? "project" : "personal");
+  const here = projectId ? `project:${projectId}` : a.repo ? `repo:${normalizeRemote(a.repo)}` : null;
+  const applies = a.applies_to ?? (a.kind === "preference" || !here ? "everywhere" : "this_project");
+  if (applies === "this_project" && !here) throw new NotFoundException("applies_to=this_workspace needs `workspace` (or `repo`)");
+  const context = scope === "personal" && applies === "this_project" ? here : null;
+  const space = (await spaces(c, ctx, true)).find((s) => s.kind === scope && (scope !== "project" || s.project_id === projectId));
+  if (!space && scope === "organization") throw new ForbiddenException("Only organization owners and admins can write organization memory");
+  if (!space && !projectId) throw new NotFoundException("No workspace given: pass `workspace` (or `repo`)");
+  if (!space) throw notAccessible();
+  return { space, context, projectId };
+}
+
 export async function save(ctx: Ctx, input: unknown) {
-  const parsed = SaveInput.parse(input);
+  const parsed = normalizeWhere(SaveInput.parse(input));
   const { title, content, redacted } = clean(parsed.title, parsed.content);
   const a = { ...parsed, title, content };
   const vectors = await embedMemory(a.title, a.content); // before the transaction: no connection held
   return withUser(ctx, async (c) => {
-    const projectId = await resolveProject(c, ctx, a);
-    const scope = a.scope ?? (a.kind === "preference" ? "personal" : projectId ? "project" : "personal");
-    const here = projectId ? `project:${projectId}` : a.repo ? `repo:${normalizeRemote(a.repo)}` : null;
-    const applies = a.applies_to ?? (a.kind === "preference" || !here ? "everywhere" : "this_project");
-    if (applies === "this_project" && !here) throw new NotFoundException("applies_to=this_project needs `repo` or `project`");
-    const context = scope === "personal" && applies === "this_project" ? here : null;
-    const space = (await spaces(c, ctx, true)).find(
-      (s) => s.kind === scope && (scope !== "project" || s.project_id === projectId)
-    );
-    if (!space && scope === "organization") throw new ForbiddenException("Only organization owners and admins can write organization memory");
-    if (!space && !projectId) throw new NotFoundException("No project given: pass `repo` or `project`");
-    if (!space) throw notAccessible();
+    const { space, context, projectId } = await targetSpace(c, ctx, a);
+    const scope = space.kind;
     const { rows } = await c.query(
       `INSERT INTO memories (space_id, title, content, kind, origin, source_agent, source_repo, created_by, embedding, context)
        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10) RETURNING id`,
@@ -213,10 +249,11 @@ export async function save(ctx: Ctx, input: unknown) {
       ]
     );
     await writeChunks(c, rows[0].id, space.id, vectors);
+    await recordMemory(c, rows[0].id);
     await audit(c, ctx, "memory.save", rows[0].id, { space: space.id, redacted });
     const notice = a.repo && !projectId && !a.scope ? unregisteredRepoNotice(a.repo) : undefined;
     // applies_to only means something for personal memories; project and org memories are scoped by their space.
-    const appliesTo = space.kind === "personal" ? { applies_to: context ? "this_project" : "everywhere" } : {};
+    const appliesTo = space.kind === "personal" ? { applies_to: context ? "this_workspace" : "everywhere" } : {};
     return { id: rows[0].id as string, space: label(space), ...appliesTo, redacted, notice };
   });
 }
@@ -275,7 +312,7 @@ SELECT m.id, m.space_id, m.title, m.content, m.kind, m.origin, m.created_at,
  LIMIT $4`;
 
 export async function search(ctx: Ctx, input: unknown) {
-  const a = SearchInput.parse(input);
+  const a = normalizeWhere(SearchInput.parse(input));
   const vector = await embed(a.query, "query");
   return withUser(ctx, async (c) => {
     const projectId = await resolveProject(c, ctx, a);
@@ -288,28 +325,32 @@ export async function search(ctx: Ctx, input: unknown) {
   });
 }
 
-/** Newest active memories in one readable space, for browsing. Page with `before` (a created_at). */
+/** Newest active memories in one readable space, or in all of them when `space` is left out, for
+ * browsing. Page with `before` (a created_at). */
 export async function list(ctx: Ctx, input: unknown) {
   const a = z
-    .object({ space: z.uuid(), limit: z.coerce.number().int().min(1).max(100).default(30), before: z.iso.datetime({ offset: true }).optional() })
+    .object({ space: z.uuid().optional(), limit: z.coerce.number().int().min(1).max(100).default(30), before: z.iso.datetime({ offset: true }).optional() })
     .parse(input);
   return withUser(ctx, async (c) => {
-    const space = (await spaces(c, ctx)).find((s) => s.id === a.space);
-    if (!space) throw new NotFoundException("Space not found or not accessible");
+    const all = await spaces(c, ctx);
+    const chosen = a.space ? all.filter((s) => s.id === a.space) : all;
+    if (a.space && !chosen.length) throw new NotFoundException("Space not found or not accessible");
+    const byId = new Map(chosen.map((s) => [s.id, s]));
     const { rows } = await c.query(
-      `SELECT id, title, content, kind, origin, created_at FROM memories
-        WHERE space_id = $1 AND status = 'active' AND ($2::timestamptz IS NULL OR created_at < $2)
+      `SELECT id, space_id, title, content, kind, origin, created_at FROM memories
+        WHERE space_id = ANY($1::uuid[]) AND status = 'active' AND ($2::timestamptz IS NULL OR created_at < $2)
         ORDER BY created_at DESC LIMIT $3`,
-      [space.id, a.before ?? null, a.limit]
+      [[...byId.keys()], a.before ?? null, a.limit]
     );
-    return rows.map((r) => ({ ...r, space: label(space) }));
+    return rows.map(({ space_id, ...r }) => ({ ...r, space: label(byId.get(space_id)!) }));
   });
 }
 
 const GET_SQL = `
 SELECT m.id, m.space_id, m.title, m.content, m.kind, m.origin, m.status, m.supersedes_id,
        (SELECT n.id FROM memories n WHERE n.supersedes_id = m.id) AS superseded_by,
-       m.source_agent, m.source_repo, u.email AS created_by, m.created_at
+       m.source_agent, m.source_repo, u.email AS created_by, m.created_at,
+       (SELECT json_build_object('id', d.id, 'filename', d.filename) FROM document_imports d WHERE d.id = m.source_document) AS source_document
   FROM memories m LEFT JOIN users u ON u.id = m.created_by
  WHERE m.id = $1 AND m.space_id IN (SELECT xg_spaces($2, $3, $4))`;
 
@@ -345,6 +386,7 @@ export async function update(ctx: Ctx, memoryId: string, input: unknown) {
       [memoryId, title, content, a.kind ?? old.kind, ctx.userId, vectors[0]]
     );
     await writeChunks(c, ins.rows[0].id, ins.rows[0].space_id, vectors);
+    await recordMemory(c, ins.rows[0].id);
     await audit(c, ctx, "memory.update", ins.rows[0].id, { supersedes: memoryId, redacted });
     return { id: ins.rows[0].id as string, supersedes: memoryId, redacted };
   });
@@ -386,6 +428,7 @@ export async function approve(ctx: Ctx, memoryId: string, input: unknown) {
       await c.query("DELETE FROM memory_chunks WHERE memory_id = $1", [memoryId]);
       await writeChunks(c, memoryId, m.space_id, vectors);
     }
+    await recordMemory(c, memoryId);
     await audit(c, ctx, "memory.approve", memoryId, { edited: changed });
     return { id: memoryId, status: "active" };
   });
@@ -402,7 +445,7 @@ export async function context(ctx: Ctx, input: unknown) {
   const a = ContextInput.parse(input);
   let hits: { id: string; title: string; content: string; kind: string; space: string }[];
   if (a.q) {
-    hits = await search(ctx, { query: a.q, repo: a.repo, project: a.project, limit: a.limit }).catch((e) =>
+    hits = await search(ctx, { query: a.q, repo: a.repo, project: a.workspace ?? a.project, limit: a.limit }).catch((e) =>
       e instanceof NotFoundException ? search(ctx, { query: a.q, limit: a.limit }) : Promise.reject(e)
     );
   } else {
@@ -414,7 +457,7 @@ export async function context(ctx: Ctx, input: unknown) {
       const keys = await locationKeys(c, a, projectId);
       const { rows } = await c.query(
         `SELECT id, space_id, title, content, kind FROM memories
-          WHERE status = 'active' AND space_id = ANY($1::uuid[]) AND kind IN ('decision', 'convention', 'gotcha', 'preference')
+          WHERE status = 'active' AND space_id = ANY($1::uuid[]) AND kind IN ('decision', 'convention', 'gotcha', 'preference', 'task')
             AND (context IS NULL OR context = ANY($3::text[]))
           ORDER BY created_at DESC LIMIT $2`,
         [[...byId.keys()], a.limit, keys]
@@ -452,10 +495,12 @@ export async function forget(ctx: Ctx, memoryId: string) {
          SELECT id FROM start
          UNION SELECT m.id FROM memories m JOIN newer n ON m.supersedes_id = n.id
        )
-       DELETE FROM memories WHERE id IN (SELECT id FROM older UNION SELECT id FROM newer) RETURNING id`,
+       DELETE FROM memories WHERE id IN (SELECT id FROM older UNION SELECT id FROM newer) RETURNING id, space_id`,
       [memoryId, ctx.userId, ctx.orgId]
     );
     if (!rows.length) throw new NotFoundException("Memory not found");
+    // The graph keeps nothing a forgotten memory said (unless another source says it too).
+    await recordForget(c, rows.map((r) => ({ spaceId: r.space_id, sourceId: r.id })));
     await audit(c, ctx, "memory.forget", memoryId, { deleted: rows.map((r) => r.id) });
     return { deleted: rows.length };
   });

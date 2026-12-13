@@ -18,7 +18,7 @@ export default async function SignupPage() {
     <div className="auth">
       <div className="card">
         <h1>Create your account</h1>
-        <p className="muted">You get your own workspace. Create projects there and invite the people you share them with.</p>
+        <p className="muted">You get your own organization. Create a workspace for each client, campaign, team or product and invite the people you share it with.</p>
         <Form action={signup}>
           <div className="stack">
             <label>

@@ -112,7 +112,7 @@ test("server", { skip: !process.env.DATABASE_URL && "DATABASE_URL not set" }, as
     kind: "gotcha",
   });
   assert.equal(saved.status, 201);
-  assert.equal(saved.body.space, "project:payments");
+  assert.equal(saved.body.space, "workspace:payments");
   const pid = saved.body.id;
   for (const [title, content] of [
     ["Logging", "Use pino with request ids; never log request bodies."],
@@ -120,6 +120,26 @@ test("server", { skip: !process.env.DATABASE_URL && "DATABASE_URL not set" }, as
     ["Queue retries", "Background jobs retry three times with exponential backoff."],
   ])
     await carol("POST", "/v1/memories", { project: "payments", title, content });
+
+  await t.test("generic kinds and the workspace parameter (non-engineering teams)", async () => {
+    const person = await carol("POST", "/v1/memories", {
+      workspace: "payments",
+      kind: "person",
+      title: "Dana Lee, billing lead at Acme",
+      content: "Dana Lee owns the Acme billing account; prefers email over calls; approves refunds above $5,000.",
+    });
+    assert.equal(person.status, 201);
+    assert.equal(person.body.space, "workspace:payments");
+    const task = await carol("POST", "/v1/memories", { scope: "workspace", workspace: "payments", kind: "task", title: "Send Acme the Q3 invoice", content: "Due 2026-10-05; Dana Lee is waiting for it." });
+    assert.equal(task.status, 201);
+    const hits = await carol("GET", `/v1/memories/search?q=${encodeURIComponent("who approves big refunds at Acme")}&workspace=payments&scope=workspace`);
+    assert.equal(hits.status, 200);
+    assert.ok(hits.body.some((h) => h.id === person.body.id && h.kind === "person" && h.space === "workspace:payments"));
+    assert.equal((await carol("POST", "/v1/memories", { workspace: "payments", kind: "banana", title: "x", content: "y" })).status, 400);
+    const spaces = await carol("GET", "/v1/spaces");
+    assert.ok(spaces.body.some((s) => s.kind === "workspace" && s.name === "payments" && s.space === "workspace:payments"));
+    for (const id of [person.body.id, task.body.id]) await carol("DELETE", `/v1/memories/${id}`);
+  });
 
   await t.test("hybrid search: semantic and exact identifier", async () => {
     // Paraphrase sharing one word ("refund"/"charge"). A zero-overlap paraphrase like "how are database
@@ -163,7 +183,7 @@ test("server", { skip: !process.env.DATABASE_URL && "DATABASE_URL not set" }, as
   await t.test("saving from an unregistered repo says so", async () => {
     const r = await carol("POST", "/v1/memories", { repo: `git@github.com:acme/unknown-${run}.git`, title: "Stray", content: "Saved from a repo with no project." });
     assert.equal(r.body.space, "personal");
-    assert.match(r.body.notice, /not registered/);
+    assert.match(r.body.notice, /not linked to any xgmem workspace/);
   });
 
   await t.test("non-members of the project never see it", async () => {
@@ -242,7 +262,11 @@ test("server", { skip: !process.env.DATABASE_URL && "DATABASE_URL not set" }, as
     const init = await rpc(1, "initialize", { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "test", version: "0" } });
     assert.equal(init.result.serverInfo.name, "xgmem");
     const tools = await rpc(2, "tools/list", {});
-    assert.deepEqual(tools.result.tools.map((x) => x.name).sort(), ["create_project", "forget_memory", "get_memory", "list_memory_spaces", "save_memory", "search_memory", "update_memory"]);
+    const knowledgeTools = process.env.XGMEM_FALKORDB_URL ? ["ingest_document", "knowledge_history", "search_knowledge"] : [];
+    assert.deepEqual(
+      tools.result.tools.map((x) => x.name).sort(),
+      ["create_project", "create_workspace", "forget_memory", "get_memory", "list_memory_spaces", "save_memory", "search_memory", "update_memory", ...knowledgeTools].sort()
+    );
     const s = await rpc(3, "tools/call", { name: "save_memory", arguments: { repo, title: "MCP note", content: "Saved over MCP via Streamable HTTP." } });
     assert.ok(!s.result.isError, JSON.stringify(s));
     const found = await rpc(4, "tools/call", { name: "search_memory", arguments: { repo, query: "saved over MCP" } });
@@ -264,8 +288,8 @@ test("server", { skip: !process.env.DATABASE_URL && "DATABASE_URL not set" }, as
     const xFact = await alice("POST", "/v1/memories", { repo: xRepo, title: "Client X brand rules",
       content: "Client X reels: logo sting in the first 2 seconds, brand red #E63946 for captions, no music with lyrics." });
     assert.equal(xFact.body.space, "personal");
-    assert.equal(xFact.body.applies_to, "this_project");
-    assert.match(xFact.body.notice, /not registered/);
+    assert.equal(xFact.body.applies_to, "this_workspace");
+    assert.match(xFact.body.notice, /not linked to any xgmem workspace/);
     const tip = await alice("POST", "/v1/memories", { repo: xRepo, applies_to: "everywhere", title: "Caption timing technique",
       content: "Sync caption pop-ins two frames before the spoken word so they feel on time." });
     assert.equal(tip.body.applies_to, "everywhere");
@@ -283,7 +307,7 @@ test("server", { skip: !process.env.DATABASE_URL && "DATABASE_URL not set" }, as
     const yName = `y-recording-${run}`;
     const yFact = await alice("POST", "/v1/memories", { project: yName, title: "Project Y recording setup",
       content: "Project Y shoots: 4K 30fps, lavalier mic, studio B with softbox key light at 45 degrees." });
-    assert.equal(yFact.body.space, `project:${yName}`);
+    assert.equal(yFact.body.space, `workspace:${yName}`);
     assert.equal(yFact.body.applies_to, undefined); // scoped by its project space, not "everywhere"
 
     const ids = (r) => r.body.map((m) => m.id);
@@ -407,7 +431,7 @@ test("server", { skip: !process.env.DATABASE_URL && "DATABASE_URL not set" }, as
     const mcp = await fetch(`${base}/mcp`, { method: "POST", headers: { authorization: `Bearer ${pair.access_token}`, "content-type": "application/json", accept: "application/json, text/event-stream" },
       body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "list_memory_spaces", arguments: {} } }) });
     assert.equal(mcp.status, 200);
-    assert.match(await mcp.text(), /project:payments/);
+    assert.match(await mcp.text(), /workspace:payments/);
     assert.equal((await as(pair.access_token)("GET", "/v1/me")).status, 401);
     assert.equal((await as(pair.refresh_token)("GET", "/v1/me")).status, 401);
 
@@ -577,9 +601,9 @@ test("server", { skip: !process.env.DATABASE_URL && "DATABASE_URL not set" }, as
     assert.deepEqual(left.rows[0], { status: "done", n: 0 }); // captured text is gone
 
     const inbox = (await carol("GET", "/v1/inbox")).body;
-    assert.deepEqual(inbox.map((m) => [m.title, m.space]).sort(), [["Prefers small pull requests", "personal"], ["Webhook handler is idempotent", "project:payments"]]);
+    assert.deepEqual(inbox.map((m) => [m.title, m.space]).sort(), [["Prefers small pull requests", "personal"], ["Webhook handler is idempotent", "workspace:payments"]]);
     assert.equal((await dave("GET", "/v1/inbox")).body.length, 0);
-    const webhook = inbox.find((m) => m.space === "project:payments");
+    const webhook = inbox.find((m) => m.space === "workspace:payments");
     const q = `/v1/memories/search?q=${encodeURIComponent("stripe webhook idempotent")}&project=payments`;
     assert.ok(!(await carol("GET", q)).body.some((m) => m.id === webhook.id)); // pending is not searchable
     assert.equal((await carol("PUT", `/v1/memories/${webhook.id}`, { content: "x" })).status, 409);

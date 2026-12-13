@@ -12,7 +12,9 @@
     "start": "node dist/main.js",
     "migrate": "node dist/migrate.js",
     "bootstrap": "node dist/bootstrap.js",
-    "test": "npm run build && node --test --test-concurrency=1 test/*.test.mjs"
+    "test": "npm run build && node --test --test-concurrency=1 test/*.test.mjs",
+    "engine:fetch": "node scripts/fetch-engine.mjs",
+    "engine:build": "node scripts/build-engine.mjs"
   },
   "dependencies": {
     "@huggingface/tokenizers": "^0.2.0",
@@ -21,11 +23,14 @@
     "@nestjs/common": "^11.2.12",
     "@nestjs/core": "^11.2.12",
     "@nestjs/platform-express": "^11.2.12",
+    "falkordb": "^7.1.1",
     "nodemailer": "^10.6.3",
     "onnxruntime-node": "^1.31.1",
     "pg": "^8.23.1",
     "reflect-metadata": "^0.2.2",
     "rxjs": "^7.8.2",
+    "unpdf": "^3.0.0",
+    "word-extractor": "^1.0.4",
     "zod": "^4.6.7"
   },
   "devDependencies": {
@@ -33,6 +38,7 @@
     "@types/node": "^26.6.11",
     "@types/nodemailer": "^8.0.2",
     "@types/pg": "^8.23.1",
+    "@types/word-extractor": "^1.0.6",
     "typescript": "^7.0.2"
   }
 }

@@ -228,8 +228,8 @@ async function manageProject(c: PoolClient, ctx: Ctx, project: string) {
     [ctx.orgId, project, ctx.userId]
   );
   const p = rows[0];
-  if (!p || (ctx.role === "member" && !p.role)) throw new NotFoundException("Project not found or not accessible");
-  if (ctx.role === "member" && p.role !== "admin") throw new ForbiddenException("Project admin required");
+  if (!p || (ctx.role === "member" && !p.role)) throw new NotFoundException("Workspace not found or not accessible");
+  if (ctx.role === "member" && p.role !== "admin") throw new ForbiddenException("Workspace admin required");
   return p.id as string;
 }
 
@@ -255,7 +255,7 @@ export async function getProject(ctx: Ctx, project: string) {
       WHERE p.organization_id = $1 AND ${PROJECT} AND (pm.user_id IS NOT NULL OR $4)`,
     [ctx.orgId, project, ctx.userId, ctx.role !== "member"]
   );
-  if (!rows[0]) throw new NotFoundException("Project not found or not accessible");
+  if (!rows[0]) throw new NotFoundException("Workspace not found or not accessible");
   const p = rows[0];
   const [members, repos] = await Promise.all([
     pool.query(
@@ -308,8 +308,8 @@ export async function deleteProject(ctx: Ctx, project: string, input: unknown) {
   const a = z.object({ confirm: z.string() }).parse(input ?? {});
   return tx(async (c) => {
     const { rows } = await c.query(`SELECT p.id, p.name FROM projects p WHERE p.organization_id = $1 AND ${PROJECT}`, [ctx.orgId, project]);
-    if (!rows[0]) throw new NotFoundException("Project not found or not accessible");
-    if (a.confirm !== rows[0].name) throw new BadRequestException("Type the project name to confirm");
+    if (!rows[0]) throw new NotFoundException("Workspace not found or not accessible");
+    if (a.confirm !== rows[0].name) throw new BadRequestException("Type the workspace name to confirm");
     await c.query("DELETE FROM projects WHERE id = $1", [rows[0].id]);
     await audit(c, ctx, "project.delete", rows[0].id, { name: rows[0].name });
     return { deleted: rows[0].name };
@@ -342,7 +342,7 @@ export async function removeProjectMember(ctx: Ctx, project: string, userEmail: 
       "DELETE FROM project_members pm USING users u WHERE u.id = pm.user_id AND pm.project_id = $1 AND u.email = $2 RETURNING pm.user_id",
       [projectId, email.parse(userEmail)]
     );
-    if (!rows[0]) throw new NotFoundException("Not a member of this project");
+    if (!rows[0]) throw new NotFoundException("Not a member of this workspace");
     await audit(c, ctx, "project.member.remove", projectId, { user: rows[0].user_id });
     return { removed: userEmail };
   });

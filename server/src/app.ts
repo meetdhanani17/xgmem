@@ -8,6 +8,7 @@ import {
   Delete,
   type ExecutionContext,
   type ExceptionFilter,
+  type OnApplicationShutdown,
   Get,
   HttpCode,
   Module,
@@ -31,7 +32,12 @@ import { capture } from "./capture";
 import type { Ctx } from "./db";
 import { toHttp } from "./errors";
 import { mcpServer } from "./mcp";
+import * as docs from "./documents";
 import * as mem from "./memories";
+import * as kg from "./knowledge";
+import { closeGraph } from "./knowledge/graph";
+import { stopKnowledgeWorker } from "./knowledge/worker";
+import { stopDocumentWorker } from "./documents";
 import * as oauth from "./oauth";
 
 class AuthGuard implements CanActivate {
@@ -133,6 +139,22 @@ class MemoryController {
   @Put("memories/:id") update(@Caller() c: Ctx, @Param("id") id: string, @Body() b: unknown) { return mem.update(c, id, b); }
   @Delete("memories/:id") forget(@Caller() c: Ctx, @Param("id") id: string) { return mem.forget(c, id); }
 
+  // Document import: the file is the request body (application/octet-stream); the rest is in the query.
+  @Post("documents") @HttpCode(202) docUpload(@Caller() c: Ctx, @Query() q: Record<string, string>, @Body() b: unknown) { return docs.upload(c, q, b); }
+  @Get("documents") docList(@Caller() c: Ctx) { return docs.list(c); }
+  @Get("documents/:id") docGet(@Caller() c: Ctx, @Param("id") id: string) { return docs.get(c, id); }
+
+  // Knowledge graph (FalkorDB): hybrid graph retrieval, claim history, documents. 503 when not enabled.
+  @Get("knowledge/status") kgStatus(@Caller() c: Ctx) { return kg.status(c); }
+  @Get("knowledge/search") kgSearch(@Caller() c: Ctx, @Query() q: Record<string, string>) { return kg.search(c, { ...q, query: q.q }); }
+  @Get("knowledge/graph") kgGraph(@Caller() c: Ctx, @Query() q: Record<string, string>) { return kg.graphPicture(c, q); }
+  @Get("knowledge/entities") kgEntities(@Caller() c: Ctx, @Query() q: Record<string, string>) { return kg.entities(c, q); }
+  @Get("knowledge/entities/:id") kgEntity(@Caller() c: Ctx, @Param("id") id: string, @Query("space") s: string) { return kg.entity(c, id, s); }
+  @Get("knowledge/claims/:id/history") kgHistory(@Caller() c: Ctx, @Param("id") id: string, @Query("space") s: string) { return kg.history(c, id, s); }
+  @Get("knowledge/sources/:id") kgSource(@Caller() c: Ctx, @Param("id") id: string) { return kg.source(c, id); }
+  @Post("knowledge/ingest") @HttpCode(202) kgIngest(@Caller() c: Ctx, @Body() b: unknown) { return kg.ingest(c, b); }
+  @Post("knowledge/rebuild") @HttpCode(202) kgRebuild(@Caller() c: Ctx, @Body() b: unknown) { return kg.rebuild(c, b); }
+
   // Dashboard: OAuth consent and connected apps.
   @Get("oauth/requests/:id") oauthRequest(@Caller() c: Ctx, @Param("id") id: string) { return oauth.describe(c, id); }
   @Post("oauth/requests/:id/approve") @HttpCode(200) oauthApprove(@Caller() c: Ctx, @Param("id") id: string) { return oauth.decide(c, id, true); }
@@ -203,11 +225,20 @@ class ErrorFilter implements ExceptionFilter {
   controllers: [HealthController, AuthController, OAuthController, MemoryController, AdminController, McpController],
   providers: [{ provide: APP_FILTER, useClass: ErrorFilter }],
 })
-class AppModule {}
+class AppModule implements OnApplicationShutdown {
+  // app.close() and SIGTERM: stop the knowledge worker and close the FalkorDB connection, so the
+  // process can exit (an open socket would keep it alive).
+  async onApplicationShutdown() {
+    stopKnowledgeWorker();
+    stopDocumentWorker();
+    await closeGraph();
+  }
+}
 
 export async function createApp() {
   const app = await NestFactory.create<NestExpressApplication>(AppModule, { logger: ["error", "warn"], bodyParser: false });
   app.useBodyParser("json", { limit: "1mb" }); // capture chunks are capped at 200k characters
+  app.useBodyParser("raw", { type: "application/octet-stream", limit: "10mb" }); // document uploads (documents.MAX_BYTES)
   app.useBodyParser("urlencoded", { extended: false, limit: "16kb" }); // OAuth token requests are form-encoded
   // Browser-based MCP clients read discovery documents and call the token endpoint cross-origin.
   app.enableCors({ origin: true, methods: ["GET", "POST"], allowedHeaders: ["authorization", "content-type", "mcp-protocol-version"], exposedHeaders: ["WWW-Authenticate"] });

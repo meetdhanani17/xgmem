@@ -37,7 +37,7 @@ export default async function MembersPage() {
           </div>
         </Form>
         <p className="muted small" style={{ marginTop: 8 }}>
-          You get a one-time link to send them. Members only see projects they are added to.
+          You get a one-time link to send them. Members only see the workspaces they are added to.
         </p>
       </div>
 
