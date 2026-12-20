@@ -422,3 +422,40 @@ export async function setCapture(_: State, f: FormData) {
     return capture ? "Automatic capture is on" : "Automatic capture is off";
   });
 }
+
+// ---------- playground ----------
+
+export type PlaygroundAnswer = {
+  answer: string;
+  provider: string;
+  model: string;
+  sources: { n: number; id: string; title: string; space: string; kind: string; relevance: number | null }[];
+  facts: { entity: string; predicate: string; value: string; status: string; entityId: string; spaceId: string }[];
+  timing: { searchMs: number; modelMs: number };
+};
+type Result<T> = { ok: true; data: T } | { ok: false; error: string };
+
+async function call<T>(fn: () => Promise<T>): Promise<Result<T>> {
+  try {
+    return { ok: true, data: await fn() };
+  } catch (e) {
+    if (e instanceof ApiError) return { ok: false, error: e.message };
+    throw e;
+  }
+}
+
+/** One question to the Playground. The API key is passed through to the xgmem server for this request only. */
+export async function playgroundAsk(input: {
+  provider: string;
+  model?: string;
+  apiKey?: string;
+  scope: string;
+  workspace?: string;
+  messages: { role: "user" | "assistant"; content: string }[];
+}) {
+  return call(() => api<PlaygroundAnswer>("/v1/playground/chat", { method: "POST", body: input }));
+}
+
+export async function playgroundModels(provider: string, apiKey?: string) {
+  return call(() => api<{ id: string; name: string }[]>("/v1/playground/models", { method: "POST", body: { provider, apiKey } }));
+}

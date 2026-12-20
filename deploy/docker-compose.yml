@@ -70,6 +70,9 @@ services:
       # how many it queues per run at most (each costs an LLM call).
       XGMEM_GRAPH_SYNC_HOURS: ${XGMEM_GRAPH_SYNC_HOURS:-24}
       XGMEM_GRAPH_SYNC_MAX: ${XGMEM_GRAPH_SYNC_MAX:-1000}
+      # Playground's free option: the OpenRouter model (empty = XGMEM_EXTRACT_MODEL) and questions per user per hour.
+      XGMEM_PLAYGROUND_MODEL: ${XGMEM_PLAYGROUND_MODEL:-}
+      XGMEM_PLAYGROUND_FREE_PER_HOUR: ${XGMEM_PLAYGROUND_FREE_PER_HOUR:-30}
     # Localhost only: nginx on this machine terminates TLS and proxies to it (see nginx.conf).
     ports: ["127.0.0.1:${XGMEM_PORT:-3000}:3000"]
 

@@ -34,6 +34,7 @@ import { toHttp } from "./errors";
 import { mcpServer } from "./mcp";
 import * as docs from "./documents";
 import * as mem from "./memories";
+import * as play from "./playground";
 import * as kg from "./knowledge";
 import { closeGraph } from "./knowledge/graph";
 import { stopKnowledgeWorker } from "./knowledge/worker";
@@ -139,6 +140,11 @@ class MemoryController {
   @Get("memories/:id") get(@Caller() c: Ctx, @Param("id") id: string) { return mem.get(c, id); }
   @Put("memories/:id") update(@Caller() c: Ctx, @Param("id") id: string, @Body() b: unknown) { return mem.update(c, id, b); }
   @Delete("memories/:id") forget(@Caller() c: Ctx, @Param("id") id: string) { return mem.forget(c, id); }
+
+  // Playground: questions about your memories, answered by an AI model (your key, or the free model).
+  @Get("playground/options") pgOptions() { return play.options(); }
+  @Post("playground/models") @HttpCode(200) pgModels(@Body() b: unknown) { return play.models(b); }
+  @Post("playground/chat") @HttpCode(200) pgChat(@Caller() c: Ctx, @Body() b: unknown) { return play.chat(c, b); }
 
   // Document import: the file is the request body (application/octet-stream); the rest is in the query.
   @Post("documents") @HttpCode(202) docUpload(@Caller() c: Ctx, @Query() q: Record<string, string>, @Body() b: unknown) { return docs.upload(c, q, b); }
