@@ -3,6 +3,7 @@ import Link from "next/link";
 import { Fragment, useEffect, useRef, useState } from "react";
 import { type PlaygroundAnswer, playgroundAsk, playgroundModels } from "@/app/actions";
 import { humanize, statusLabel } from "@/lib/knowledge";
+import { loadSecret, removeSecret, saveSecret, secureStorageAvailable } from "@/lib/secureStore";
 import { spaceName } from "@/lib/spaces";
 
 type Provider = "free" | "anthropic" | "openai" | "gemini";
@@ -15,7 +16,7 @@ type Turn = { role: "user"; content: string } | { role: "assistant"; content: st
 type Place = { id: string; label: string; hint: string; value: string };
 type Options = { free: { available: boolean; model: string | null; perHour: number }; defaults: Record<string, string> };
 
-const stored = (p: Provider) => (typeof window === "undefined" ? "" : (localStorage.getItem(`xgmem.playground.key.${p}`) ?? ""));
+const slot = (p: Provider) => `playground.${p}`;
 
 /** "[1]" and "[2]" in an answer become links to the memories they cite. */
 function Answer({ text, sources }: { text: string; sources: PlaygroundAnswer["sources"] }) {
@@ -50,19 +51,30 @@ export function Playground({ options, places }: { options: Options; places: Plac
   const [note, setNote] = useState<string | null>(null);
   const end = useRef<HTMLDivElement>(null);
 
-  // Keys remembered on this device (never sent anywhere until a question is asked).
+  // Keys remembered on this device, encrypted (lib/secureStore); never sent anywhere until a question is asked.
+  const [canRemember, setCanRemember] = useState(false);
   useEffect(() => {
-    const k: Record<string, string> = {};
-    const r: Record<string, boolean> = {};
-    for (const p of PROVIDERS) {
-      const v = stored(p.id);
-      if (v) {
-        k[p.id] = v;
-        r[p.id] = true;
+    if (!secureStorageAvailable()) return;
+    setCanRemember(true);
+    void (async () => {
+      const k: Record<string, string> = {};
+      const r: Record<string, boolean> = {};
+      for (const p of PROVIDERS) {
+        // Versions before encryption kept the key in plain text: encrypt it and drop the plain copy.
+        const legacy = localStorage.getItem(`xgmem.playground.key.${p.id}`);
+        if (legacy) {
+          await saveSecret(slot(p.id), legacy);
+          localStorage.removeItem(`xgmem.playground.key.${p.id}`);
+        }
+        const v = await loadSecret(slot(p.id));
+        if (v) {
+          k[p.id] = v;
+          r[p.id] = true;
+        }
       }
-    }
-    setKeys(k);
-    setRemember(r);
+      setKeys((old) => ({ ...k, ...old }));
+      setRemember(r);
+    })();
   }, []);
   useEffect(() => {
     // Braces: newer browsers return a promise from scrollIntoView, which React would take for a cleanup.
@@ -73,12 +85,12 @@ export function Playground({ options, places }: { options: Options; places: Plac
   const key = keys[provider] ?? "";
   const setKey = (v: string) => {
     setKeys((k) => ({ ...k, [provider]: v }));
-    if (remember[provider]) localStorage.setItem(`xgmem.playground.key.${provider}`, v);
+    if (remember[provider]) void (v ? saveSecret(slot(provider), v) : Promise.resolve(removeSecret(slot(provider))));
   };
   const toggleRemember = (on: boolean) => {
     setRemember((r) => ({ ...r, [provider]: on }));
-    if (on && key) localStorage.setItem(`xgmem.playground.key.${provider}`, key);
-    if (!on) localStorage.removeItem(`xgmem.playground.key.${provider}`);
+    if (on && key) void saveSecret(slot(provider), key);
+    if (!on) removeSecret(slot(provider));
   };
 
   async function loadModels() {
@@ -160,9 +172,9 @@ export function Playground({ options, places }: { options: Options; places: Plac
               </button>
             </div>
             <div className="between small">
-              <label>
-                <input type="checkbox" checked={!!remember[provider]} onChange={(e) => toggleRemember(e.target.checked)} />
-                Remember this key on this device
+              <label title="Encrypted on this device with a key that never leaves the browser; removed when you sign out">
+                <input type="checkbox" checked={!!remember[provider]} disabled={!canRemember} onChange={(e) => toggleRemember(e.target.checked)} />
+                Remember this key on this device (encrypted{canRemember ? "" : ": needs HTTPS"})
               </label>
               <a href={info?.keyUrl} target="_blank" rel="noreferrer">
                 Get a {info?.label} API key
