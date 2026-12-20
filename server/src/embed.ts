@@ -23,13 +23,22 @@ const WORKERS = Number(process.env.XGMEM_EMBED_WORKERS) || Math.max(1, Math.min(
 
 type Kind = "query" | "passage";
 
-async function download(file: string) {
-  const dest = path.join(DIR, file);
+// Reranker (cross-encoder): reads the question and a passage together and scores how well the passage
+// answers it, 0..1. Off unless XGMEM_RERANK is set; XGMEM_RERANK_MODEL picks the model (a Hugging Face
+// repo with onnx/model_quantized.onnx and tokenizer.json). Runs in the same workers, loaded on first use.
+export const rerankEnabled = () => !["", "0", "off", "false"].includes((process.env.XGMEM_RERANK ?? "").toLowerCase());
+const RERANK_REPO = () => process.env.XGMEM_RERANK_MODEL || "Xenova/ms-marco-MiniLM-L-6-v2";
+const RERANK_FILES = ["onnx/model_quantized.onnx", "tokenizer.json", "tokenizer_config.json"];
+const dirOf = (repo: string) => path.join(MODEL_DIR, repo.replace("/", "_"));
+
+async function download(file: string, repo = MODEL_REPO) {
+  const dir = dirOf(repo);
+  const dest = path.join(dir, file);
   if (fs.existsSync(dest)) return;
-  const url = `${process.env.HF_ENDPOINT ?? "https://huggingface.co"}/${MODEL_REPO}/resolve/main/${file}`;
+  const url = `${process.env.HF_ENDPOINT ?? "https://huggingface.co"}/${repo}/resolve/main/${file}`;
   const res = await fetch(url);
   if (!res.ok) throw new Error(`Failed to download ${url}: ${res.status} ${res.statusText}`);
-  fs.mkdirSync(DIR, { recursive: true });
+  fs.mkdirSync(path.dirname(dest), { recursive: true });
   fs.writeFileSync(`${dest}.part`, Buffer.from(await res.arrayBuffer()));
   fs.renameSync(`${dest}.part`, dest); // a cut-off download is never mistaken for a complete one
 }
@@ -59,8 +68,57 @@ async function serve(threads: number) {
     const norm = Math.hypot(...cls) || 1;
     return `[${Array.from(cls, (x) => x / norm).join(",")}]`;
   };
-  parentPort!.on("message", async ({ id, text, kind }: { id: number; text: string; kind: Kind }) => {
+  // ---- reranker, loaded on first use
+  let reranker: Promise<{ tok: Tokenizer; session: ort.InferenceSession; pad: number }> | undefined;
+  const loadReranker = (repo: string) =>
+    (reranker ??= (async () => {
+      const dir = dirOf(repo);
+      const read = (f: string) => JSON.parse(fs.readFileSync(path.join(dir, f), "utf8"));
+      const config = read("tokenizer_config.json");
+      const tok = new Tokenizer(read("tokenizer.json"), config);
+      const padName = typeof config.pad_token === "string" ? config.pad_token : config.pad_token?.content;
+      const pad = (padName && tok.token_to_id(padName)) ?? 0;
+      const session = await ort.InferenceSession.create(path.join(dir, RERANK_FILES[0]), { graphOptimizationLevel: "all", intraOpNumThreads: threads });
+      return { tok, session, pad };
+    })());
+  /** One forward pass over all (query, passage) pairs, padded to the longest. */
+  const rerank = async (repo: string, query: string, passages: string[]) => {
+    const { tok, session, pad } = await loadReranker(repo);
+    const q = query.slice(0, 500);
+    const encs = passages.map((p) => {
+      let text = p.slice(0, 2000);
+      for (;;) {
+        const e = tok.encode(q, { text_pair: text, return_token_type_ids: true });
+        if (e.ids.length <= MAX_TOKENS || text.length < 50) return e;
+        text = text.slice(0, Math.floor((text.length * (MAX_TOKENS - 8)) / e.ids.length)); // too long: cut the passage, keep the question
+      }
+    });
+    const len = Math.min(MAX_TOKENS, Math.max(...encs.map((e) => e.ids.length)));
+    const n = encs.length;
+    const ids = new BigInt64Array(n * len).fill(BigInt(pad));
+    const mask = new BigInt64Array(n * len);
+    const types = new BigInt64Array(n * len);
+    encs.forEach((e, i) => {
+      for (let j = 0; j < Math.min(len, e.ids.length); j++) {
+        ids[i * len + j] = BigInt(e.ids[j]);
+        mask[i * len + j] = 1n;
+        types[i * len + j] = BigInt(e.token_type_ids?.[j] ?? 0);
+      }
+    });
+    const dims = [n, len];
+    const feeds: Record<string, ort.Tensor> = { input_ids: new ort.Tensor("int64", ids, dims), attention_mask: new ort.Tensor("int64", mask, dims) };
+    if (session.inputNames.includes("token_type_ids")) feeds.token_type_ids = new ort.Tensor("int64", types, dims);
+    const out = await session.run(feeds);
+    const logits = out[session.outputNames[0]];
+    const per = logits.data.length / n; // one logit per pair (relevance)
+    return Array.from({ length: n }, (_, i) => 1 / (1 + Math.exp(-Number((logits.data as Float32Array)[i * per]))));
+  };
+
+  parentPort!.on("message", async (m: { id: number; text: string; kind: Kind } | { id: number; op: "rerank"; repo: string; query: string; passages: string[] }) => {
+    const { id } = m;
     try {
+      if ("op" in m) return void parentPort!.postMessage({ id, scores: await rerank(m.repo, m.query, m.passages) });
+      const { text, kind } = m;
       parentPort!.postMessage({ id, vec: await run(text, kind) });
     } catch (e) {
       parentPort!.postMessage({ id, error: e instanceof Error ? e.message : String(e) });
@@ -73,7 +131,7 @@ if (!isMainThread && workerData?.xgmemEmbed) void serve(workerData.threads);
 
 // ---------- pool side ----------
 
-type Job = { resolve: (v: string) => void; reject: (e: Error) => void };
+type Job = { resolve: (v: any) => void; reject: (e: Error) => void };
 type Slot = { worker: Worker; jobs: Map<number, Job> };
 
 let nextId = 0;
@@ -83,7 +141,7 @@ function spawn(threads: number, slots: Slot[]): Promise<Slot> {
   return new Promise((resolve, reject) => {
     const worker = new Worker(__filename, { workerData: { xgmemEmbed: true, threads } });
     const slot: Slot = { worker, jobs: new Map() };
-    worker.on("message", (m: { ready?: true; id: number; vec?: string; error?: string }) => {
+    worker.on("message", (m: { ready?: true; id: number; vec?: string; scores?: number[]; error?: string }) => {
       if (m.ready) {
         worker.unref(); // from here on, only pending jobs keep the process alive
         return resolve(slot);
@@ -92,7 +150,7 @@ function spawn(threads: number, slots: Slot[]): Promise<Slot> {
       slot.jobs.delete(m.id);
       if (!slot.jobs.size) worker.unref();
       if (m.error) job.reject(new Error(m.error));
-      else job.resolve(m.vec!);
+      else job.resolve(m.vec ?? m.scores);
     });
     worker.on("error", (e: Error) => {
       reject(e);
@@ -112,6 +170,7 @@ function spawn(threads: number, slots: Slot[]): Promise<Slot> {
 export const warmModel = () =>
   (pool ??= (async () => {
     for (const f of ["model_optimized.onnx", "tokenizer.json", "tokenizer_config.json"]) await download(f);
+    if (rerankEnabled()) for (const f of RERANK_FILES) await download(f, RERANK_REPO());
     const threads = Math.max(1, Math.floor(CPUS / WORKERS));
     const slots: Slot[] = [];
     slots.push(...(await Promise.all(Array.from({ length: WORKERS }, () => spawn(threads, slots)))));
@@ -130,6 +189,19 @@ export async function embed(text: string, kind: Kind): Promise<string> {
     slot.jobs.set(id, { resolve, reject });
     slot.worker.ref();
     slot.worker.postMessage({ id, text, kind });
+  });
+}
+
+/** How well each passage answers the query, 0..1 (cross-encoder), in one batch on the least busy worker. */
+export async function rerank(query: string, passages: string[]): Promise<number[]> {
+  if (!passages.length) return [];
+  const slots = await warmModel();
+  const slot = slots.reduce((a, b) => (b.jobs.size < a.jobs.size ? b : a));
+  const id = nextId++;
+  return new Promise((resolve, reject) => {
+    slot.jobs.set(id, { resolve, reject });
+    slot.worker.ref();
+    slot.worker.postMessage({ id, op: "rerank", repo: RERANK_REPO(), query, passages });
   });
 }
 
