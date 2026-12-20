@@ -2,7 +2,7 @@ import { ConflictException, ForbiddenException, NotFoundException } from "@nestj
 import type { PoolClient } from "pg";
 import { z } from "zod";
 import { audit, type Ctx, withUser } from "./db";
-import { embed, embedMemory } from "./embed";
+import { chunk, embed, embedMemory, rerank, rerankEnabled } from "./embed";
 import { recordForget, recordMemory } from "./knowledge/ledger";
 import { redact, stripPrivate } from "./redact";
 
@@ -303,7 +303,13 @@ WITH vec AS (
      ORDER BY rank DESC LIMIT 40) l
 )
 SELECT m.id, m.space_id, m.title, m.content, m.kind, m.origin, m.created_at,
-       COALESCE(1.0 / (60 + vec.r), 0) + COALESCE(1.0 / (60 + lex.r), 0) AS score
+       COALESCE(1.0 / (60 + vec.r), 0) + COALESCE(1.0 / (60 + lex.r), 0) AS score,
+       vec.d AS distance, lex.id IS NOT NULL AS by_words,
+       -- chunks closest to the query (0 = memories.embedding), best first: what the reranker reads
+       (SELECT array_agg(b.idx ORDER BY b.d) FROM (
+          SELECT 0 AS idx, m.embedding <=> $1::vector AS d
+          UNION ALL SELECT c.idx, c.embedding <=> $1::vector FROM memory_chunks c WHERE c.memory_id = m.id
+          ORDER BY d LIMIT 2) b) AS best_chunks
   FROM memories m
   LEFT JOIN vec ON vec.id = m.id
   LEFT JOIN lex ON lex.id = m.id
@@ -311,18 +317,67 @@ SELECT m.id, m.space_id, m.title, m.content, m.kind, m.origin, m.created_at,
  ORDER BY score DESC, m.created_at DESC
  LIMIT $4`;
 
+// Reranking (XGMEM_RERANK): the hybrid search above gathers RERANK_TOP candidates without the
+// similarity floor (measured on LongMemEval: the floor hid evidence from ~9% of questions), the
+// reranker reads the question with each candidate's best-matching passages, and its score, 0..1, is
+// the result's relevance: results are ordered by it and those below RERANK_MIN are dropped.
+const RERANK_TOP = () => Number(process.env.XGMEM_RERANK_TOP) || 30;
+const RERANK_CHUNKS = () => Math.min(2, Math.max(1, Number(process.env.XGMEM_RERANK_CHUNKS) || 1));
+const RERANK_MIN = () => Number(process.env.XGMEM_RERANK_MIN ?? 0.02);
+
+// Relative floor (XGMEM_SIMILARITY_SPREAD, experimental): the query must still clear the absolute
+// floor with at least one result (so gibberish returns nothing), and then results within `spread` of
+// the best one count too, even below the floor. Long memories (chat logs, documents) match on one
+// passage and score lower overall; this keeps them once the query clearly matches something.
+const SIMILARITY_SPREAD = () => (process.env.XGMEM_SIMILARITY_SPREAD ? Number(process.env.XGMEM_SIMILARITY_SPREAD) : null);
+function relativeFloor<T extends { relevance: number | null; by_words: boolean }>(rows: T[], spread: number) {
+  const passes = (r: T) => r.relevance !== null && (r.relevance >= MIN_SIMILARITY || (r.by_words && r.relevance >= MIN_SIMILARITY - 0.08));
+  if (!rows.some(passes)) return [];
+  const best = Math.max(...rows.map((r) => r.relevance ?? 0));
+  return rows.filter((r) => passes(r) || (r.relevance !== null && r.relevance >= best - spread));
+}
+
+type Hit = { id: string; space_id: string; title: string; content: string; kind: string; origin: string; created_at: Date; score: string; distance: number | null; by_words: boolean; best_chunks: number[] | null };
+
 export async function search(ctx: Ctx, input: unknown) {
   const a = normalizeWhere(SearchInput.parse(input));
   const vector = await embed(a.query, "query");
-  return withUser(ctx, async (c) => {
+  const reranking = rerankEnabled();
+  const found = await withUser(ctx, async (c) => {
     const projectId = await resolveProject(c, ctx, a);
     const allowed = pick(await spaces(c, ctx), a.scope, projectId);
     const byId = new Map(allowed.map((s) => [s.id, s]));
     const keys = a.scope === "all" ? null : await locationKeys(c, a, projectId);
-    const { rows } = await c.query(SEARCH_SQL, [vector, a.query, [...byId.keys()], a.limit, 1 - MIN_SIMILARITY, 1 - (MIN_SIMILARITY - 0.08), keys]);
-    await audit(c, ctx, "memory.search", null, { scope: a.scope, spaces: [...byId.keys()], results: rows.map((r) => r.id) });
-    return rows.map(({ space_id, score, ...r }) => ({ ...r, space: label(byId.get(space_id)!), score: Number(score) }));
+    // Reranking or a relative floor: no floor in SQL (2 = any cosine distance); decided below.
+    const spread = SIMILARITY_SPREAD();
+    const floors = reranking || spread !== null ? [2, 2] : [1 - MIN_SIMILARITY, 1 - (MIN_SIMILARITY - 0.08)];
+    const { rows } = await c.query(SEARCH_SQL, [vector, a.query, [...byId.keys()], reranking ? Math.max(a.limit, RERANK_TOP()) : a.limit, ...floors, keys]);
+    await audit(c, ctx, "memory.search", null, { scope: a.scope, spaces: [...byId.keys()], results: rows.slice(0, a.limit).map((r) => r.id) });
+    return { rows: rows as Hit[], byId };
   });
+  let rows = found.rows.map((r) => ({ ...r, relevance: r.distance === null ? null : Math.max(0, 1 - r.distance) }));
+  if (!reranking && SIMILARITY_SPREAD() !== null) rows = relativeFloor(rows, SIMILARITY_SPREAD()!);
+  if (reranking && rows.length) {
+    const n = RERANK_CHUNKS();
+    const pairs = rows.flatMap((r, i) => {
+      const parts = chunk(r.content);
+      return (r.best_chunks ?? [0]).slice(0, n).map((idx) => ({ i, text: `${r.title}\n${parts[idx] ?? parts[0]}` }));
+    });
+    const scores = await rerank(a.query, pairs.map((p) => p.text));
+    const best = new Array(rows.length).fill(0);
+    pairs.forEach((p, k) => (best[p.i] = Math.max(best[p.i], scores[k])));
+    rows = rows
+      .map((r, i) => ({ ...r, relevance: best[i] }))
+      .filter((r) => r.relevance >= RERANK_MIN())
+      .sort((x, y) => y.relevance - x.relevance || Number(y.score) - Number(x.score));
+  }
+  return rows.slice(0, a.limit).map(({ space_id, score, distance, by_words, best_chunks, relevance, ...r }) => ({
+    ...r,
+    space: label(found.byId.get(space_id)!),
+    score: Number(score),
+    relevance: relevance === null ? null : Math.round(relevance * 1000) / 1000,
+    matched: distance !== null && by_words ? "meaning+keywords" : by_words ? "keywords" : "meaning",
+  }));
 }
 
 /** Newest active memories in one readable space, or in all of them when `space` is left out, for

@@ -64,6 +64,8 @@ services:
       XGMEM_FALKORDB_URL: ${XGMEM_FALKORDB_URL-redis://:${XGMEM_FALKORDB_PASSWORD:-falkordb}@falkordb:6379}
       XGMEM_GRAPH_SYNC_HOURS: ${XGMEM_GRAPH_SYNC_HOURS:-24} # daily check for memories missing from the graph; 0 = off
       XGMEM_GRAPH_SYNC_MAX: ${XGMEM_GRAPH_SYNC_MAX:-1000} # at most this many queued per run (one LLM call each)
+      XGMEM_PLAYGROUND_MODEL: ${XGMEM_PLAYGROUND_MODEL:-} # Playground's free option (empty = XGMEM_EXTRACT_MODEL)
+      XGMEM_PLAYGROUND_FREE_PER_HOUR: ${XGMEM_PLAYGROUND_FREE_PER_HOUR:-30}
     ports: ["${XGMEM_PORT:-3000}:3000"]
 
 volumes:

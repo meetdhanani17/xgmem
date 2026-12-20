@@ -1,5 +1,6 @@
 import { NavLink } from "@/components/NavLink";
-import { logout, switchOrg } from "@/app/actions";
+import { switchOrg } from "@/app/actions";
+import { SignOut } from "@/components/SignOut";
 import { api, getMe, isAdmin } from "@/lib/api";
 
 export default async function AppLayout({ children }: { children: React.ReactNode }) {
@@ -28,6 +29,7 @@ export default async function AppLayout({ children }: { children: React.ReactNod
           <NavLink href="/documents">Documents</NavLink>
           <NavLink href="/workspaces">Workspaces</NavLink>
           <NavLink href="/knowledge">Knowledge</NavLink>
+          <NavLink href="/playground">Playground</NavLink>
           <NavLink href="/connect">Connect</NavLink>
           <NavLink href="/tokens">API tokens</NavLink>
           {isAdmin(me) && (
@@ -47,9 +49,7 @@ export default async function AppLayout({ children }: { children: React.ReactNod
               {me.email} · {me.role}
             </div>
           </div>
-          <form action={logout}>
-            <button type="submit" className="secondary">Sign out</button>
-          </form>
+          <SignOut />
         </div>
       </aside>
       <main>{children}</main>
