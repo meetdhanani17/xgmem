@@ -8,8 +8,8 @@ services:
     restart: unless-stopped
     environment:
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-postgres}
-      XGMEM_DB_PASSWORD: ${XGMEM_DB_PASSWORD:-xgmem}
-    ports: ["127.0.0.1:${XGMEM_DB_PORT:-5434}:5432"] # localhost only: for tests and psql
+      FLASHMEMORY_DB_PASSWORD: ${FLASHMEMORY_DB_PASSWORD:-${XGMEM_DB_PASSWORD:-xgmem}}
+    ports: ["127.0.0.1:${FLASHMEMORY_DB_PORT:-${XGMEM_DB_PORT:-5434}}:5432"] # localhost only: for tests and psql
     volumes:
       - ./db/init.sh:/docker-entrypoint-initdb.d/init.sh:ro
       - pgdata:/var/lib/postgresql/data
@@ -26,9 +26,9 @@ services:
     restart: unless-stopped
     environment:
       BROWSER: "0"
-      VALKEY_ARGS: --appendonly yes --maxmemory-policy noeviction --requirepass ${XGMEM_FALKORDB_PASSWORD:-falkordb}
+      VALKEY_ARGS: --appendonly yes --maxmemory-policy noeviction --requirepass ${FLASHMEMORY_FALKORDB_PASSWORD:-${XGMEM_FALKORDB_PASSWORD:-falkordb}}
       FALKORDB_ARGS: MAX_QUEUED_QUERIES 25 TIMEOUT 1000 RESULTSET_SIZE 10000
-      REDISCLI_AUTH: ${XGMEM_FALKORDB_PASSWORD:-falkordb} # for the healthcheck
+      REDISCLI_AUTH: ${FLASHMEMORY_FALKORDB_PASSWORD:-${XGMEM_FALKORDB_PASSWORD:-falkordb}} # for the healthcheck
     volumes:
       - falkordata:/var/lib/falkordb/data
     healthcheck:
@@ -38,35 +38,35 @@ services:
 
   server:
     build: .
-    image: xgmem-server
+    image: flashmemory-server
     restart: unless-stopped
     depends_on:
       db: { condition: service_healthy }
       falkordb: { condition: service_healthy }
     environment:
-      DATABASE_URL: postgres://xgmem:${XGMEM_DB_PASSWORD:-xgmem}@db:5432/xgmem
-      XGMEM_ORG: ${XGMEM_ORG:-My Organization}
-      XGMEM_ADMIN_EMAIL: ${XGMEM_ADMIN_EMAIL:-admin@example.com}
-      XGMEM_ADMIN_NAME: ${XGMEM_ADMIN_NAME:-}
-      XGMEM_WEB_URL: ${XGMEM_WEB_URL:-http://localhost:3001} # dashboard address, for invite and sign-up links
-      XGMEM_ALLOW_SIGNUP: ${XGMEM_ALLOW_SIGNUP:-true} # false = invite only
-      XGMEM_SMTP_URL: ${XGMEM_SMTP_URL:-} # empty = emails are printed in this log instead
-      XGMEM_MAIL_FROM: ${XGMEM_MAIL_FROM:-}
+      DATABASE_URL: postgres://xgmem:${FLASHMEMORY_DB_PASSWORD:-${XGMEM_DB_PASSWORD:-xgmem}}@db:5432/xgmem
+      FLASHMEMORY_ORG: ${FLASHMEMORY_ORG:-${XGMEM_ORG:-My Organization}}
+      FLASHMEMORY_ADMIN_EMAIL: ${FLASHMEMORY_ADMIN_EMAIL:-${XGMEM_ADMIN_EMAIL:-admin@example.com}}
+      FLASHMEMORY_ADMIN_NAME: ${FLASHMEMORY_ADMIN_NAME:-${XGMEM_ADMIN_NAME:-}}
+      FLASHMEMORY_WEB_URL: ${FLASHMEMORY_WEB_URL:-${XGMEM_WEB_URL:-http://localhost:3001}} # dashboard address, for invite and sign-up links
+      FLASHMEMORY_ALLOW_SIGNUP: ${FLASHMEMORY_ALLOW_SIGNUP:-${XGMEM_ALLOW_SIGNUP:-true}} # false = invite only
+      FLASHMEMORY_SMTP_URL: ${FLASHMEMORY_SMTP_URL:-${XGMEM_SMTP_URL:-}} # empty = emails are printed in this log instead
+      FLASHMEMORY_MAIL_FROM: ${FLASHMEMORY_MAIL_FROM:-${XGMEM_MAIL_FROM:-}}
       OPENROUTER_API_KEY: ${OPENROUTER_API_KEY:-} # empty = automatic capture off
-      XGMEM_EXTRACT_MODEL: ${XGMEM_EXTRACT_MODEL:-nvidia/nemotron-3.5-lightning:free}
-      XGMEM_CAPTURE_IDLE_MINUTES: ${XGMEM_CAPTURE_IDLE_MINUTES:-30}
-      XGMEM_AUTO_APPROVE_CONFIDENCE: ${XGMEM_AUTO_APPROVE_CONFIDENCE:-} # empty = every extracted memory waits in the inbox
-      XGMEM_EXTRACT_PER_MINUTE: ${XGMEM_EXTRACT_PER_MINUTE:-} # empty = 10 LLM extraction calls a minute
-      XGMEM_EMBED_WORKERS: ${XGMEM_EMBED_WORKERS:-} # empty = half the CPUs, max 8 (~160 MB each)
-      XGMEM_MIN_SIMILARITY: ${XGMEM_MIN_SIMILARITY:-} # empty = 0.58 (search relevance floor)
-      XGMEM_PUBLIC_URL: ${XGMEM_PUBLIC_URL:-} # this API's public address (OAuth issuer); empty = from request headers
-      # Knowledge graph. Unset = the bundled falkordb service; set XGMEM_FALKORDB_URL= (empty) in .env to turn it off.
-      XGMEM_FALKORDB_URL: ${XGMEM_FALKORDB_URL-redis://:${XGMEM_FALKORDB_PASSWORD:-falkordb}@falkordb:6379}
-      XGMEM_GRAPH_SYNC_HOURS: ${XGMEM_GRAPH_SYNC_HOURS:-24} # daily check for memories missing from the graph; 0 = off
-      XGMEM_GRAPH_SYNC_MAX: ${XGMEM_GRAPH_SYNC_MAX:-1000} # at most this many queued per run (one LLM call each)
-      XGMEM_PLAYGROUND_MODEL: ${XGMEM_PLAYGROUND_MODEL:-} # Playground's free option (empty = XGMEM_EXTRACT_MODEL)
-      XGMEM_PLAYGROUND_FREE_PER_HOUR: ${XGMEM_PLAYGROUND_FREE_PER_HOUR:-30}
-    ports: ["${XGMEM_PORT:-3000}:3000"]
+      FLASHMEMORY_EXTRACT_MODEL: ${FLASHMEMORY_EXTRACT_MODEL:-${XGMEM_EXTRACT_MODEL:-nvidia/nemotron-3.5-lightning:free}}
+      FLASHMEMORY_CAPTURE_IDLE_MINUTES: ${FLASHMEMORY_CAPTURE_IDLE_MINUTES:-${XGMEM_CAPTURE_IDLE_MINUTES:-30}}
+      FLASHMEMORY_AUTO_APPROVE_CONFIDENCE: ${FLASHMEMORY_AUTO_APPROVE_CONFIDENCE:-${XGMEM_AUTO_APPROVE_CONFIDENCE:-}} # empty = every extracted memory waits in the inbox
+      FLASHMEMORY_EXTRACT_PER_MINUTE: ${FLASHMEMORY_EXTRACT_PER_MINUTE:-${XGMEM_EXTRACT_PER_MINUTE:-}} # empty = 10 LLM extraction calls a minute
+      FLASHMEMORY_EMBED_WORKERS: ${FLASHMEMORY_EMBED_WORKERS:-${XGMEM_EMBED_WORKERS:-}} # empty = half the CPUs, max 8 (~160 MB each)
+      FLASHMEMORY_MIN_SIMILARITY: ${FLASHMEMORY_MIN_SIMILARITY:-${XGMEM_MIN_SIMILARITY:-}} # empty = 0.58 (search relevance floor)
+      FLASHMEMORY_PUBLIC_URL: ${FLASHMEMORY_PUBLIC_URL:-${XGMEM_PUBLIC_URL:-}} # this API's public address (OAuth issuer); empty = from request headers
+      # Knowledge graph. Unset = the bundled falkordb service; set FLASHMEMORY_FALKORDB_URL= (empty) in .env to turn it off.
+      FLASHMEMORY_FALKORDB_URL: ${FLASHMEMORY_FALKORDB_URL-${XGMEM_FALKORDB_URL-redis://:${FLASHMEMORY_FALKORDB_PASSWORD:-falkordb}@falkordb:6379}}
+      FLASHMEMORY_GRAPH_SYNC_HOURS: ${FLASHMEMORY_GRAPH_SYNC_HOURS:-${XGMEM_GRAPH_SYNC_HOURS:-24}} # daily check for memories missing from the graph; 0 = off
+      FLASHMEMORY_GRAPH_SYNC_MAX: ${FLASHMEMORY_GRAPH_SYNC_MAX:-${XGMEM_GRAPH_SYNC_MAX:-1000}} # at most this many queued per run (one LLM call each)
+      FLASHMEMORY_PLAYGROUND_MODEL: ${FLASHMEMORY_PLAYGROUND_MODEL:-${XGMEM_PLAYGROUND_MODEL:-}} # Playground's free option (empty = FLASHMEMORY_EXTRACT_MODEL)
+      FLASHMEMORY_PLAYGROUND_FREE_PER_HOUR: ${FLASHMEMORY_PLAYGROUND_FREE_PER_HOUR:-${XGMEM_PLAYGROUND_FREE_PER_HOUR:-30}}
+    ports: ["${FLASHMEMORY_PORT:-${XGMEM_PORT:-3000}}:3000"]
 
 volumes:
   pgdata:

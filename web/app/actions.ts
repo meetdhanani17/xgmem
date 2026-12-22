@@ -231,34 +231,34 @@ export async function createToken(_: State, f: FormData) {
       snippets: [
         {
           label:
-            "Setup prompt: paste into Claude Code, Codex, Cursor or Grok Build, opened in your project. It installs xgmem, adds the memory rules and saves the first memories (or use the commands below)",
+            "Setup prompt: paste into Claude Code, Codex, Cursor or Grok Build, opened in your project. It installs FlashMemory, adds the memory rules and saves the first memories (or use the commands below)",
           code: setupPrompt({ server: publicApiUrl(), token: t.token }),
         },
         {
           label:
             "Claude Code plugin (MCP tools + automatic session capture; use instead of the line below)",
           code: `claude plugin marketplace add meetdhanani17/xgmem --sparse .claude-plugin plugins
-claude plugin install xgmem@xgmem --config server_url=${publicApiUrl()} --config api_token=${t.token}`,
+claude plugin install flashmemory@flashmemory --config server_url=${publicApiUrl()} --config api_token=${t.token}`,
         },
         {
           label: "Claude Code (MCP tools only)",
-          code: `claude mcp add --transport http xgmem ${url} --header "Authorization: Bearer ${t.token}"`,
+          code: `claude mcp add --transport http FlashMemory ${url} --header "Authorization: Bearer ${t.token}"`,
         },
         {
           label:
             "Codex, Cursor and Grok Build (MCP tools + hooks for session memory and capture; run in a clone of github.com/meetdhanani17/xgmem)",
-          code: `cd plugins/xgmem && XGMEM_TOKEN=${t.token} node scripts/setup.mjs all --server ${publicApiUrl()}`,
+          code: `cd plugins/flashmemory && FLASHMEMORY_TOKEN=${t.token} node scripts/setup.mjs all --server ${publicApiUrl()}`,
         },
         {
           label: "Codex, MCP tools only (~/.codex/config.toml)",
-          code: `[mcp_servers.xgmem]\nurl = "${url}"\nhttp_headers = { "Authorization" = "Bearer ${t.token}" }`,
+          code: `[mcp_servers.flashmemory]\nurl = "${url}"\nhttp_headers = { "Authorization" = "Bearer ${t.token}" }`,
         },
         {
           label: "Cursor, MCP tools only (~/.cursor/mcp.json)",
           code: JSON.stringify(
             {
               mcpServers: {
-                xgmem: { url, headers: { Authorization: `Bearer ${t.token}` } },
+                flashmemory: { url, headers: { Authorization: `Bearer ${t.token}` } },
               },
             },
             null,
@@ -444,7 +444,7 @@ async function call<T>(fn: () => Promise<T>): Promise<Result<T>> {
   }
 }
 
-/** One question to the Playground. The API key is passed through to the xgmem server for this request only. */
+/** One question to the Playground. The API key is passed through to the FlashMemory server for this request only. */
 export async function playgroundAsk(input: {
   provider: string;
   model?: string;

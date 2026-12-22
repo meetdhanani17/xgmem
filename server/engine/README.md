@@ -11,7 +11,7 @@ server/engine/xgmem-engine.linux-arm64-gnu.node  # Linux arm64, glibc
 server/engine/xgmem-engine.darwin-arm64.node     # macOS on Apple silicon
 ```
 
-or set `XGMEM_ENGINE=/path/to/the.node`. `.node` files here are git-ignored; the Docker build
+or set `FLASHMEMORY_ENGINE=/path/to/the.node`. `.node` files here are git-ignored; the Docker build
 copies this folder into the image, so put the file here before `docker compose build`.
 
 ## Getting it
@@ -20,11 +20,11 @@ copies this folder into the image, so put the file here before `docker compose b
 | --- | --- | --- |
 | Release build | a `GITHUB_TOKEN` that can read the engine repo | `GITHUB_TOKEN=... npm run engine:fetch` (latest) or `... -- v0.1.0` |
 | Build from source | the engine checkout and Rust (its `scripts/setup.sh` installs Rust) | `npm run engine:build` (checkout next to this repo) or `... -- /path/to/engine` |
-| Docker image build, any OS | Docker | in the engine checkout: `docker build --output type=local,dest=<xgmem>/server/engine .` |
+| Docker image build, any OS | Docker | in the engine checkout: `docker build --output type=local,dest=<FlashMemory>/server/engine .` |
 
-`XGMEM_ENGINE_REPO` overrides the repository `engine:fetch` downloads from (default
-`xgmemai/memory-extract-engine`); `XGMEM_ENGINE_SRC` the checkout `engine:build` uses. Both install
+`FLASHMEMORY_ENGINE_REPO` overrides the repository `engine:fetch` downloads from (default
+`xgmemai/memory-extract-engine`); `FLASHMEMORY_ENGINE_SRC` the checkout `engine:build` uses. Both install
 by copying then renaming, so a running server keeps the file it loaded; restart it to load a new one.
 
 Without the engine, the server runs normally with the knowledge graph off (memories, search and
-capture are unaffected), and logs why at startup when `XGMEM_FALKORDB_URL` is set.
+capture are unaffected), and logs why at startup when `FLASHMEMORY_FALKORDB_URL` is set.

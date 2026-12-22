@@ -1,3 +1,5 @@
+import { env } from "./env";
+
 export type DocumentImport = {
   id: string;
   filename: string;
@@ -29,5 +31,5 @@ export function progress(d: DocumentImport) {
 export const size = (bytes: number) => (bytes < 1024 * 1024 ? `${Math.max(1, Math.round(bytes / 1024))} KB` : `${(bytes / 1024 / 1024).toFixed(1)} MB`);
 
 /** Largest file the dashboard accepts, in MB. Vercel functions take request bodies up to 4.5 MB, so
- * the default is 4; a dashboard hosted elsewhere can raise it to the API's 10 with XGMEM_UPLOAD_MAX_MB. */
-export const uploadMaxMb = () => Math.min(10, Math.max(1, Number(process.env.XGMEM_UPLOAD_MAX_MB) || 4));
+ * the default is 4; a dashboard hosted elsewhere can raise it to the API's 10 with FLASHMEMORY_UPLOAD_MAX_MB. */
+export const uploadMaxMb = () => Math.min(10, Math.max(1, Number(env("UPLOAD_MAX_MB")) || 4));

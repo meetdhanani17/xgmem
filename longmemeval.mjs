@@ -1,5 +1,5 @@
 // LongMemEval retrieval benchmark (https://github.com/xiaowu0162/LongMemEval), free and local.
-// For each question: fresh XGMEM_HOME, `remember` every haystack session through the real MCP server,
+// For each question: fresh FLASHMEMORY_HOME, `remember` every haystack session through the real MCP server,
 // `recall` the question, and score whether the evidence sessions come back (session level, like the
 // official print_retrieval_metrics.py; abstention questions skipped). Also scores keyword-only (FTS5
 // BM25 on the same database) as a baseline. No LLM calls, nothing paid.
@@ -49,13 +49,13 @@ const started = Date.now();
 let n = 0;
 for (const q of questions) {
   if (done.has(q.question_id)) continue;
-  const home = fs.mkdtempSync(path.join(os.tmpdir(), "xgmem-lme-"));
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), "flashmemory-lme-"));
   const client = new Client({ name: "longmemeval", version: "0" });
   await client.connect(
     new StdioClientTransport({
       command: process.execPath,
       args: ["dist/index.js"],
-      env: { ...process.env, XGMEM_HOME: home },
+      env: { ...process.env, FLASHMEMORY_HOME: home },
       stderr: "ignore",
     })
   );
@@ -77,8 +77,8 @@ for (const q of questions) {
   const text = res.content[0].text;
   const ranked = [...text.matchAll(/^(?:## |- )#\d+ Session (\S+) \(/gm)].map((m) => m[1]);
 
-  // Keyword-only baseline on the same database, with xgmem's own FTS query.
-  const db = new DatabaseSync(path.join(home, "xgmem.db"), { readOnly: true });
+  // Keyword-only baseline on the same database, with FlashMemory's own FTS query.
+  const db = new DatabaseSync(fs.existsSync(path.join(home, "xgmem.db")) ? path.join(home, "xgmem.db") : path.join(home, "flashmemory.db"), { readOnly: true });
   const terms = q.question.match(/[\p{L}\p{N}_]+/gu) ?? [];
   const kw = db
     .prepare(
@@ -94,7 +94,7 @@ for (const q of questions) {
     id: q.question_id,
     type: q.question_type,
     sessions: q.haystack_session_ids.length,
-    xgmem: score(ranked, q.answer_session_ids),
+    flashmemory: score(ranked, q.answer_session_ids),
     keyword: score(kw, q.answer_session_ids),
     rememberMs: t1 - t0,
     recallMs: t2 - t1,
@@ -103,7 +103,7 @@ for (const q of questions) {
   n++;
   const left = questions.filter((x) => !done.has(x.question_id)).length - n;
   const eta = (((Date.now() - started) / n) * left) / 60000;
-  console.log(`${n}/${n + left} ${q.question_id} ${q.question_type} any@5=${row.xgmem["any@5"]} recall ${row.recallMs}ms, ~${eta.toFixed(0)} min left`);
+  console.log(`${n}/${n + left} ${q.question_id} ${q.question_type} any@5=${row.flashmemory["any@5"]} recall ${row.recallMs}ms, ~${eta.toFixed(0)} min left`);
 }
 
 // Summary over everything in the results file.
@@ -114,10 +114,10 @@ const table = {};
 for (const [g, rs] of Object.entries(groups))
   table[g] = {
     n: rs.length,
-    "xgmem any@5": avg(rs, "xgmem", "any@5").toFixed(1),
-    "xgmem all@5": avg(rs, "xgmem", "all@5").toFixed(1),
-    "xgmem any@10": avg(rs, "xgmem", "any@10").toFixed(1),
-    "xgmem ndcg@10": avg(rs, "xgmem", "ndcg@10").toFixed(1),
+    "FlashMemory any@5": avg(rs, "flashmemory", "any@5").toFixed(1),
+    "FlashMemory all@5": avg(rs, "flashmemory", "all@5").toFixed(1),
+    "FlashMemory any@10": avg(rs, "flashmemory", "any@10").toFixed(1),
+    "FlashMemory ndcg@10": avg(rs, "flashmemory", "ndcg@10").toFixed(1),
     "keyword any@5": avg(rs, "keyword", "any@5").toFixed(1),
     "keyword ndcg@10": avg(rs, "keyword", "ndcg@10").toFixed(1),
   };

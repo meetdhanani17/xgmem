@@ -1,4 +1,4 @@
-# xgmem MCP memory server
+# FlashMemory MCP memory server
 # Debian slim, not Alpine: onnxruntime-node ships glibc binaries only.
 FROM node:24.23.0-bookworm-slim AS builder
 WORKDIR /app
@@ -11,6 +11,6 @@ WORKDIR /app
 COPY --from=builder /app/package.json ./
 COPY --from=builder /app/dist ./dist
 COPY --from=builder /app/node_modules ./node_modules
-ENV NODE_ENV=production XGMEM_HOME=/data XGMEM_MODEL_DIR=/data/models
+ENV NODE_ENV=production FLASHMEMORY_HOME=/data FLASHMEMORY_MODEL_DIR=/data/models
 VOLUME ["/data"]
 ENTRYPOINT ["node", "dist/index.js"]

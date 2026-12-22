@@ -1,7 +1,7 @@
 "use client";
 import { useEffect, useRef } from "react";
 
-// Ambient line-art diagram of what xgmem does, beside the sign-in form:
+// Ambient line-art diagram of what FlashMemory does, beside the sign-in form:
 //   sessions → extract → memory → recall
 // Agent sessions shed fragments of conversation; an extraction gate drops the noise and lets facts
 // (accent) through; facts land on isometric memory stacks (personal / project / org); now and then a
@@ -370,8 +370,8 @@ export function MemoryFlow() {
   }, []);
 
   return (
-    <section className="story" aria-label="Agents forget between sessions. xgmem extracts what matters, keeps it, and recalls it into every agent.">
-      <h2>Agents forget. xgmem remembers.</h2>
+    <section className="story" aria-label="Agents forget between sessions. FlashMemory extracts what matters, keeps it, and recalls it into every agent.">
+      <h2>Agents forget. FlashMemory remembers.</h2>
       <canvas ref={canvas} style={{ aspectRatio: `${W} / ${H}` }} aria-hidden="true" />
       <p className="story-caption">Sessions in, noise out. What matters is kept, and recalled into any agent, any session.</p>
     </section>

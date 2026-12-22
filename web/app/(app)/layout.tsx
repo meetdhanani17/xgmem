@@ -8,7 +8,7 @@ export default async function AppLayout({ children }: { children: React.ReactNod
   return (
     <div className="shell">
       <aside className="side">
-        <div className="brand">xgmem</div>
+        <div className="brand">FlashMemory</div>
         {orgs.length > 1 ? (
           <form action={switchOrg} className="stack">
             <select name="organizationId" defaultValue={me.organization_id} aria-label="Organization">

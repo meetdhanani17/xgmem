@@ -32,7 +32,7 @@ export default async function TokensPage() {
           </div>
         </Form>
         <p className="muted small">
-          The new token comes with a setup prompt: paste it into your agent, opened in a project, and it installs xgmem, adds the memory
+          The new token comes with a setup prompt: paste it into your agent, opened in a project, and it installs FlashMemory, adds the memory
           rules and saves the project's first memories. For more projects on the same machine, use the prompts on{" "}
           <Link href="/connect">Connect</Link>.
         </p>

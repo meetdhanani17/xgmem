@@ -1,3 +1,4 @@
+import "../env"; // old XGMEM_* setting names still work
 import type { PoolClient } from "pg";
 import { pool } from "../db";
 import { extractionEnabled } from "../llm";
@@ -14,11 +15,11 @@ import { graphEnabled, partitionFor } from "./graph";
 //   3. retry: events that gave up after their retries ("dead"), e.g. during a provider outage.
 // Only current memory versions are backfilled: replaying superseded versions out of order would mark
 // their values as conflicts. A full history rebuild of one space is /v1/knowledge/rebuild.
-// Each run is capped (XGMEM_GRAPH_SYNC_MAX sources), so the LLM cost of a run is bounded; the rest
+// Each run is capped (FLASHMEMORY_GRAPH_SYNC_MAX sources), so the LLM cost of a run is bounded; the rest
 // waits for the next run. One instance runs it at a time (advisory lock).
 
-const HOURS = () => Number(process.env.XGMEM_GRAPH_SYNC_HOURS ?? 24); // 0 = off
-const MAX = () => Math.max(1, Number(process.env.XGMEM_GRAPH_SYNC_MAX) || 1000);
+const HOURS = () => Number(process.env.FLASHMEMORY_GRAPH_SYNC_HOURS ?? 24); // 0 = off
+const MAX = () => Math.max(1, Number(process.env.FLASHMEMORY_GRAPH_SYNC_MAX) || 1000);
 const LOCK = 727_001; // pg_try_advisory_lock key for this job
 
 export type SyncResult = { backfilled: number; reextracted: number; retried: number; skipped?: "locked" | "graph off" };
@@ -131,7 +132,7 @@ export async function lastSync() {
 
 let timer: NodeJS.Timeout | undefined;
 
-/** Runs the sync 5 minutes after start, then every XGMEM_GRAPH_SYNC_HOURS (default 24; 0 = off). */
+/** Runs the sync 5 minutes after start, then every FLASHMEMORY_GRAPH_SYNC_HOURS (default 24; 0 = off). */
 export function startGraphSync() {
   const hours = HOURS();
   if (!graphEnabled() || !(hours > 0)) return;

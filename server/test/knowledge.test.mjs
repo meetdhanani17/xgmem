@@ -1,6 +1,6 @@
 // Knowledge graph store and retrieval against a real FalkorDB, on throwaway graphs. Needs the compiled
-// knowledge engine (server/engine/ or XGMEM_ENGINE; its own tests live with it) and
-// XGMEM_FALKORDB_URL (e.g. redis://localhost:6380).
+// knowledge engine (server/engine/ or FLASHMEMORY_ENGINE; its own tests live with it) and
+// FLASHMEMORY_FALKORDB_URL (e.g. redis://localhost:6380).
 import assert from "node:assert/strict";
 import { createRequire } from "node:module";
 import test from "node:test";
@@ -38,7 +38,7 @@ const claim = (o = {}) => ({
   ...o,
 });
 
-const skip = !engineAvailable() ? engineError() : !process.env.XGMEM_FALKORDB_URL && "XGMEM_FALKORDB_URL not set";
+const skip = !engineAvailable() ? engineError() : !process.env.FLASHMEMORY_FALKORDB_URL && "FLASHMEMORY_FALKORDB_URL not set";
 
 test("graph: store and retrieval on FalkorDB", { skip }, async (t) => {
   const G = require("../dist/knowledge/graph.js");

@@ -1,3 +1,4 @@
+import "./env"; // old XGMEM_* setting names still work
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -12,22 +13,24 @@ import * as ort from "onnxruntime-node";
 // runs on (~20-30 ms per call), which on the main thread stalls every other request and serializes
 // all embeddings. Each worker has its own session. This file is both the pool and the worker.
 const MODEL_REPO = "Qdrant/bge-small-en-v1.5-onnx-Q";
-const MODEL_DIR = process.env.XGMEM_MODEL_DIR ?? path.join(os.homedir(), ".xgmem", "models");
+// ~/.xgmem/models is where the model was cached before the rename to FlashMemory: reused when present.
+const LEGACY_MODEL_DIR = path.join(os.homedir(), ".xgmem", "models");
+const MODEL_DIR = process.env.FLASHMEMORY_MODEL_DIR ?? (fs.existsSync(LEGACY_MODEL_DIR) ? LEGACY_MODEL_DIR : path.join(os.homedir(), ".flashmemory", "models"));
 const DIR = path.join(MODEL_DIR, MODEL_REPO.replace("/", "_"));
 const MAX_TOKENS = 512;
 const QUERY_PREFIX = "Represent this sentence for searching relevant passages: ";
 const CPUS = os.availableParallelism();
 // ponytail: half the logical CPUs (each worker gets 2 ORT threads), capped at 8 to bound memory (~160 MB each);
-// set XGMEM_EMBED_WORKERS when a container CPU quota is below what the host reports.
-const WORKERS = Number(process.env.XGMEM_EMBED_WORKERS) || Math.max(1, Math.min(8, Math.floor(CPUS / 2)));
+// set FLASHMEMORY_EMBED_WORKERS when a container CPU quota is below what the host reports.
+const WORKERS = Number(process.env.FLASHMEMORY_EMBED_WORKERS) || Math.max(1, Math.min(8, Math.floor(CPUS / 2)));
 
 type Kind = "query" | "passage";
 
 // Reranker (cross-encoder): reads the question and a passage together and scores how well the passage
-// answers it, 0..1. Off unless XGMEM_RERANK is set; XGMEM_RERANK_MODEL picks the model (a Hugging Face
+// answers it, 0..1. Off unless FLASHMEMORY_RERANK is set; FLASHMEMORY_RERANK_MODEL picks the model (a Hugging Face
 // repo with onnx/model_quantized.onnx and tokenizer.json). Runs in the same workers, loaded on first use.
-export const rerankEnabled = () => !["", "0", "off", "false"].includes((process.env.XGMEM_RERANK ?? "").toLowerCase());
-const RERANK_REPO = () => process.env.XGMEM_RERANK_MODEL || "Xenova/ms-marco-MiniLM-L-6-v2";
+export const rerankEnabled = () => !["", "0", "off", "false"].includes((process.env.FLASHMEMORY_RERANK ?? "").toLowerCase());
+const RERANK_REPO = () => process.env.FLASHMEMORY_RERANK_MODEL || "Xenova/ms-marco-MiniLM-L-6-v2";
 const RERANK_FILES = ["onnx/model_quantized.onnx", "tokenizer.json", "tokenizer_config.json"];
 const dirOf = (repo: string) => path.join(MODEL_DIR, repo.replace("/", "_"));
 
@@ -127,7 +130,7 @@ async function serve(threads: number) {
   parentPort!.postMessage({ ready: true });
 }
 
-if (!isMainThread && workerData?.xgmemEmbed) void serve(workerData.threads);
+if (!isMainThread && workerData?.flashmemoryEmbed) void serve(workerData.threads);
 
 // ---------- pool side ----------
 
@@ -139,7 +142,7 @@ let pool: Promise<Slot[]> | undefined;
 
 function spawn(threads: number, slots: Slot[]): Promise<Slot> {
   return new Promise((resolve, reject) => {
-    const worker = new Worker(__filename, { workerData: { xgmemEmbed: true, threads } });
+    const worker = new Worker(__filename, { workerData: { flashmemoryEmbed: true, threads } });
     const slot: Slot = { worker, jobs: new Map() };
     worker.on("message", (m: { ready?: true; id: number; vec?: string; scores?: number[]; error?: string }) => {
       if (m.ready) {

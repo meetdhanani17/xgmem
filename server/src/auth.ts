@@ -1,3 +1,4 @@
+import "./env"; // old XGMEM_* setting names still work
 import { randomBytes, scrypt as scryptCb, timingSafeEqual } from "node:crypto";
 import { promisify } from "node:util";
 import { BadRequestException, ForbiddenException, HttpException, NotFoundException, UnauthorizedException } from "@nestjs/common";
@@ -106,7 +107,7 @@ export async function acceptInvite(input: unknown) {
   return { ...(await newSession(i.organization_id, i.user_id, "auth.invite.accept")), organizationId: i.organization_id };
 }
 
-export const signupOpen = () => process.env.XGMEM_ALLOW_SIGNUP !== "false";
+export const signupOpen = () => process.env.FLASHMEMORY_ALLOW_SIGNUP !== "false";
 export const options = () => ({ signup: signupOpen() });
 
 /** Ends the user's open invites and issues a fresh one: an emailed one-time link to the page where a
@@ -129,7 +130,7 @@ function mailRate(mail: string) {
 }
 
 const resetMail = (link: string) =>
-  `Use this link to set a new password for your xgmem account (valid for 7 days, once):\n${link}\n\n` +
+  `Use this link to set a new password for your FlashMemory account (valid for 7 days, once):\n${link}\n\n` +
   `Then sign in at ${webLink("/login")}\n\nIf you didn't ask for this, ignore this email. Nothing changes until the link is opened.`;
 
 /** Self-service sign-up. Nothing is usable until the emailed link is opened: it is a one-time
@@ -147,12 +148,12 @@ export async function signup(input: unknown) {
     if (!orgId) ({ orgId, userId } = await createOrgWithOwner(c, a.workspace ?? `${a.name ?? a.email.split("@")[0]}'s workspace`, a.email, a.name));
     return { link: await freshInvite(c, orgId, userId, active ? "auth.reset.request" : "auth.signup"), active };
   });
-  if (r.active) await sendMail(a.email, "Reset your xgmem password", `You already have an xgmem account with this email.\n\n${resetMail(r.link)}`);
+  if (r.active) await sendMail(a.email, "Reset your FlashMemory password", `You already have an FlashMemory account with this email.\n\n${resetMail(r.link)}`);
   else
     await sendMail(
       a.email,
-      "Welcome to xgmem: confirm your email",
-      `Welcome to xgmem.\n\nOpen this link to confirm your email and choose a password (valid for 7 days, once):\n${r.link}\n\nIf you didn't sign up, ignore this email. The account stays unusable.`
+      "Welcome to flashmemory: confirm your email",
+      `Welcome to flashmemory.\n\nOpen this link to confirm your email and choose a password (valid for 7 days, once):\n${r.link}\n\nIf you didn't sign up, ignore this email. The account stays unusable.`
     );
   return { ok: true };
 }
@@ -167,7 +168,7 @@ export async function forgotPassword(input: unknown) {
     const { rows } = await c.query(userQuery, [a.email]);
     return rows[0]?.org ? freshInvite(c, rows[0].org, rows[0].id, "auth.reset.request") : null;
   });
-  if (link) sendMail(a.email, "Reset your xgmem password", resetMail(link)).catch((e) => console.error("[mail] reset email failed:", e.message));
+  if (link) sendMail(a.email, "Reset your FlashMemory password", resetMail(link)).catch((e) => console.error("[mail] reset email failed:", e.message));
   return { ok: true };
 }
 

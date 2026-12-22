@@ -15,7 +15,8 @@ const TTL_DAYS: Record<TokenKind, number | null> = { api: null, session: 7, invi
 
 /** High-entropy random credential: SHA-256 is enough to store it (no slow hash needed). Shown once. */
 export async function issueToken(c: PoolClient, orgId: string, userId: string, tokenName: string, kind: TokenKind = "api") {
-  const token = `${kind === "api" ? "xgm" : kind === "session" ? "xgs" : "xgi"}_${randomBytes(32).toString("base64url")}`;
+  // The prefix is only a label (tokens are checked by hash): tokens issued with the old xg… prefixes keep working.
+  const token = `${kind === "api" ? "fmm" : kind === "session" ? "fms" : "fmi"}_${randomBytes(32).toString("base64url")}`;
   const { rows } = await c.query(
     `INSERT INTO api_tokens (organization_id, user_id, token_hash, name, kind, expires_at)
      VALUES ($1, $2, $3, $4, $5, now() + make_interval(days => $6)) RETURNING id, expires_at`,

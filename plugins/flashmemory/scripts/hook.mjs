@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// xgmem hook for coding agents: loads memory into the session and sends turns to the server for
+// FlashMemory hook for coding agents: loads memory into the session and sends turns to the server for
 // memory extraction. One script, three hook dialects:
 //   Claude Code:          node hook.mjs start|prompt|stop|end
 //   Codex:                node hook.mjs --agent codex start|prompt|stop|end
@@ -8,10 +8,11 @@
 //
 // Server and token, first found wins:
 //   Claude Code plugin settings (CLAUDE_PLUGIN_OPTION_SERVER_URL / _API_TOKEN),
-//   XGMEM_URL / XGMEM_TOKEN environment variables,
-//   ~/.xgmem/agent.json {"server_url", "api_token"} (written by setup.mjs).
+//   FLASHMEMORY_URL / FLASHMEMORY_TOKEN environment variables,
+//   ~/.flashmemory/agent.json {"server_url", "api_token"} (written by setup.mjs; ~/.xgmem/agent.json from
+//   before the rename to FlashMemory is still read).
 import { execFileSync } from "node:child_process";
-import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, rmSync, writeFileSync, existsSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -22,14 +23,18 @@ const EVENT = args[0];
 
 const saved = (() => {
   try {
-    return JSON.parse(readFileSync(join(homedir(), ".xgmem", "agent.json"), "utf8"));
+    return JSON.parse(readFileSync(join(homedir(), ".flashmemory", "agent.json"), "utf8"));
   } catch {
-    return {};
+    try {
+      return JSON.parse(readFileSync(join(homedir(), ".xgmem", "agent.json"), "utf8"));
+    } catch {
+      return {};
+    }
   }
 })();
-const URL_ = (process.env.CLAUDE_PLUGIN_OPTION_SERVER_URL || process.env.XGMEM_URL || saved.server_url || "https://api.xgmem.meetdhanani.com").replace(/\/+$/, "");
-const TOKEN = process.env.CLAUDE_PLUGIN_OPTION_API_TOKEN || process.env.XGMEM_TOKEN || saved.api_token || "";
-const DATA = join(process.env.CLAUDE_PLUGIN_DATA || process.env.PLUGIN_DATA || join(tmpdir(), "xgmem-plugin"), "turns");
+const URL_ = (process.env.CLAUDE_PLUGIN_OPTION_SERVER_URL || process.env.FLASHMEMORY_URL || process.env.XGMEM_URL || saved.server_url || "https://api.xgmem.meetdhanani.com").replace(/\/+$/, "");
+const TOKEN = process.env.CLAUDE_PLUGIN_OPTION_API_TOKEN || process.env.FLASHMEMORY_TOKEN || process.env.XGMEM_TOKEN || saved.api_token || "";
+const DATA = join(process.env.CLAUDE_PLUGIN_DATA || process.env.PLUGIN_DATA || join(tmpdir(), "flashmemory-plugin"), "turns");
 
 function repoOf(cwd) {
   try {
@@ -41,10 +46,12 @@ function repoOf(cwd) {
   }
 }
 
-/** Project name for work outside git (e.g. a video project): a `.xgmem-project` file in the folder. */
+/** Project name for work outside git (e.g. a video project): a `.flashmemory-project` file in the folder
+ * (or `.xgmem-project`, its name before the rename). */
 function projectOf(cwd) {
   try {
-    return readFileSync(join(cwd, ".xgmem-project"), "utf8").trim().split("\n")[0] || undefined;
+    const file = [".flashmemory-project", ".xgmem-project"].map((f) => join(cwd, f)).find((f) => existsSync(f));
+    return file ? readFileSync(file, "utf8").trim().split("\n")[0] || undefined : undefined;
   } catch {
     return undefined;
   }
@@ -53,7 +60,7 @@ function projectOf(cwd) {
 async function api(path, init = {}, ms = 4000) {
   const res = await fetch(URL_ + path, {
     ...init,
-    headers: { authorization: `Bearer ${TOKEN}`, "content-type": "application/json", "x-xgmem-agent": AGENT },
+    headers: { authorization: `Bearer ${TOKEN}`, "content-type": "application/json", "x-flashmemory-agent": AGENT },
     signal: AbortSignal.timeout(ms),
   });
   if (!res.ok) throw new Error(`${res.status}`);
@@ -112,14 +119,14 @@ async function start(s) {
     r = await api(`/v1/context?${new URLSearchParams(repo ? { repo } : project ? { project } : {})}`);
   } catch (e) {
     if (e.message === "401") {
-      const fix = AGENT === "claude-code" ? "update it in the xgmem plugin's settings (/plugin)" : "run the xgmem setup script again with the new token";
-      if (AGENT === "claude-code") process.stdout.write(JSON.stringify({ systemMessage: `xgmem: the API token was rejected. Create a new one on the dashboard's Tokens page and ${fix}.` }));
-      else addContext(`xgmem: the API token was rejected; tell the user to create a new one on the dashboard's Tokens page and ${fix}.`);
+      const fix = AGENT === "claude-code" ? "update it in the FlashMemory plugin's settings (/plugin)" : "run the FlashMemory setup script again with the new token";
+      if (AGENT === "claude-code") process.stdout.write(JSON.stringify({ systemMessage: `flashmemory: the API token was rejected. Create a new one on the dashboard's Tokens page and ${fix}.` }));
+      else addContext(`flashmemory: the API token was rejected; tell the user to create a new one on the dashboard's Tokens page and ${fix}.`);
     }
     return;
   }
-  if (repo) addContext(`xgmem: this repository is ${repo}. Pass it as \`repo\` to search_memory and save_memory.`);
-  else if (project) addContext(`xgmem: this folder is xgmem project "${project}". Pass it as \`project\` to search_memory and save_memory.`);
+  if (repo) addContext(`flashmemory: this repository is ${repo}. Pass it as \`repo\` to search_memory and save_memory.`);
+  else if (project) addContext(`flashmemory: this folder is FlashMemory project "${project}". Pass it as \`project\` to search_memory and save_memory.`);
   if (r.count) addContext(r.text);
 }
 

@@ -26,7 +26,7 @@ export default async function DocumentsPage({ searchParams }: { searchParams: Pr
     <>
       <h1>Documents</h1>
       <p className="muted">
-        Import a document and xgmem reads it for you: it pulls out the facts, people, decisions, rules and tasks worth remembering and saves them as memories,
+        Import a document and FlashMemory reads it for you: it pulls out the facts, people, decisions, rules and tasks worth remembering and saves them as memories,
         which also feed the <Link href="/knowledge">knowledge graph</Link>. Your assistants find them like any other memory.
       </p>
 

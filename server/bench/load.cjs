@@ -1,12 +1,12 @@
 // Local load test: where does the server spend its time? No paid calls (capture/LLM not exercised).
 //   npm run build
 //   DATABASE_URL=postgres://xgmem:xgmem@localhost:5434/xgmem_test PORT=3999 node dist/main.js   (another terminal)
-//   DATABASE_URL=postgres://xgmem:xgmem@localhost:5434/xgmem_test XGMEM_URL=http://localhost:3999 node bench/load.cjs
+//   DATABASE_URL=postgres://xgmem:xgmem@localhost:5434/xgmem_test FLASHMEMORY_URL=http://localhost:3999 node bench/load.cjs
 // DATABASE_URL is used to create a throwaway org + token (use the test DB) and to time the embedder in-process.
 const os = require("node:os");
 const { performance } = require("node:perf_hooks");
 
-const URL_ = (process.env.XGMEM_URL ?? "http://localhost:3999").replace(/\/$/, "");
+const URL_ = (process.env.FLASHMEMORY_URL ?? "http://localhost:3999").replace(/\/$/, "");
 const SCALE = Number(process.env.BENCH_SCALE ?? 1); // 0.2 for a quick run
 
 // Deterministic, code-flavoured text so embeddings and lexical search see realistic input.

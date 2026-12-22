@@ -6,7 +6,7 @@ const sans = Geist({ subsets: ["latin"], variable: "--font-sans" });
 const mono = Geist_Mono({ subsets: ["latin"], variable: "--font-mono" });
 const serif = Newsreader({ subsets: ["latin"], variable: "--font-serif" });
 
-export const metadata = { title: "xgmem", description: "Shared memory for your team's coding agents" };
+export const metadata = { title: "FlashMemory", description: "Shared memory for your team's coding agents" };
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (

@@ -1,13 +1,13 @@
 // Downloads the knowledge engine's release build for this platform into server/engine/.
 //   GITHUB_TOKEN=... npm run engine:fetch            latest release
 //   GITHUB_TOKEN=... npm run engine:fetch -- v0.1.0   a given tag
-// XGMEM_ENGINE_REPO (default xgmemai/memory-extract-engine) names the repository; the token must be
+// FLASHMEMORY_ENGINE_REPO (default xgmemai/memory-extract-engine) names the repository; the token must be
 // able to read it. The file is checked against the release's SHA256SUMS.
 import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 
-const repo = process.env.XGMEM_ENGINE_REPO || "xgmemai/memory-extract-engine";
+const repo = (process.env.FLASHMEMORY_ENGINE_REPO ?? process.env.XGMEM_ENGINE_REPO) || "xgmemai/memory-extract-engine";
 const tag = process.argv[2];
 const token = process.env.GITHUB_TOKEN || process.env.GH_TOKEN;
 if (!token) throw new Error("Set GITHUB_TOKEN (or GH_TOKEN) to a token that can read " + repo);

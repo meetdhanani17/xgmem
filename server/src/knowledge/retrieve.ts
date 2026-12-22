@@ -1,3 +1,4 @@
+import "../env"; // old XGMEM_* setting names still work
 import type { Graph } from "falkordb";
 import { type ClaimStatus, engine, type RankInput } from "./engine";
 import { read } from "./graph";
@@ -12,7 +13,7 @@ import { read } from "./graph";
 // Ranking (the engine's R over similarity, graph proximity, evidence, importance and freshness), with
 // exact identifier hits ranked first.
 
-const MIN_SIMILARITY = () => Number(process.env.XGMEM_MIN_SIMILARITY) || 0.58;
+const MIN_SIMILARITY = () => Number(process.env.FLASHMEMORY_MIN_SIMILARITY) || 0.58;
 const K_VECTOR = 30;
 const MAX_SEEDS = 12;
 const MAX_NEIGHBOURS = 20;

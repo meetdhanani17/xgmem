@@ -1,11 +1,12 @@
+import "./env"; // old XGMEM_* setting names still work
 import { z } from "zod";
 
 // LLM calls through OpenRouter's OpenAI-compatible chat API. Model and endpoint are settings,
 // so the provider can change without code changes. Extraction is off without OPENROUTER_API_KEY.
 const settings = () => ({
   key: process.env.OPENROUTER_API_KEY,
-  url: (process.env.XGMEM_LLM_URL ?? "https://openrouter.ai/api/v1").replace(/\/$/, ""),
-  model: process.env.XGMEM_EXTRACT_MODEL ?? "nvidia/nemotron-3.5-lightning:free",
+  url: (process.env.FLASHMEMORY_LLM_URL ?? "https://openrouter.ai/api/v1").replace(/\/$/, ""),
+  model: process.env.FLASHMEMORY_EXTRACT_MODEL ?? "nvidia/nemotron-3.5-lightning:free",
 });
 export const extractionEnabled = () => Boolean(settings().key);
 export const extractionModel = () => settings().model;
@@ -14,9 +15,9 @@ export const extractionModel = () => settings().model;
 // Session capture and knowledge extraction use the same provider budget.
 
 /** Extraction calls per minute from this process (LLM providers rate-limit; free models tightly). */
-const PER_MINUTE = () => Number(process.env.XGMEM_EXTRACT_PER_MINUTE) || 10;
+const PER_MINUTE = () => Number(process.env.FLASHMEMORY_EXTRACT_PER_MINUTE) || 10;
 // ponytail: per process; with several server instances the provider limit is shared, so divide
-// XGMEM_EXTRACT_PER_MINUTE by the instance count (a 429 still pauses each instance that gets one).
+// FLASHMEMORY_EXTRACT_PER_MINUTE by the instance count (a 429 still pauses each instance that gets one).
 const recentCalls: number[] = [];
 let pausedUntil = 0;
 
@@ -63,7 +64,7 @@ export async function chat(system: string, user: string): Promise<string> {
   recentCalls.push(Date.now());
   const res = await fetch(`${url}/chat/completions`, {
     method: "POST",
-    headers: { authorization: `Bearer ${key}`, "content-type": "application/json", "X-Title": "xgmem" },
+    headers: { authorization: `Bearer ${key}`, "content-type": "application/json", "X-Title": "FlashMemory" },
     body: JSON.stringify({
       model,
       temperature: 0,

@@ -31,7 +31,7 @@ export default async function KnowledgePage({
         <div className="card">
           <p>The knowledge graph is not switched on for this server.</p>
           <p className="muted small">
-            An administrator turns it on by setting <code>XGMEM_FALKORDB_URL</code>. Memories keep working without it.
+            An administrator turns it on by setting <code>FLASHMEMORY_FALKORDB_URL</code>. Memories keep working without it.
           </p>
         </div>
       </>

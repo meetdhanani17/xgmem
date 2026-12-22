@@ -7,7 +7,7 @@ import { graphEnabled } from "./knowledge/graph";
 import * as mem from "./memories";
 import { toHttp } from "./errors";
 
-const INSTRUCTIONS = `xgmem is your team's shared long-term memory, kept on the server: your own memories, ones shared with the whole organization, and ones in workspaces (a client, campaign, deal pipeline, team, product or codebase).
+const INSTRUCTIONS = `FlashMemory is your team's shared long-term memory, kept on the server: your own memories, ones shared with the whole organization, and ones in workspaces (a client, campaign, deal pipeline, team, product or codebase).
 - Before answering a question about the work or starting a task, call search_memory with a short query and the current \`workspace\` (coding agents in a git repo can pass \`repo\`, the output of \`git remote get-url origin\`, instead).
 - After learning something non-obvious and lasting (decisions and why, facts about clients, products or processes, who handles what, rules, lessons learned, open commitments), call save_memory. Never save secrets, tokens or credentials.
 - Reusable know-how (the user's style, techniques, tools, preferences) is personal with applies_to "everywhere"; facts about one client or piece of work go to its workspace (or personal with applies_to "this_workspace") so they never show up elsewhere.
@@ -19,7 +19,7 @@ const MemoryId = z.object({ id: z.uuid() });
 /** One server per request (stateless Streamable HTTP), bound to the authenticated caller.
  * Tools never take a user or org id: identity comes only from the API token. */
 export function mcpServer(ctx: Ctx, agent?: string) {
-  const s = new McpServer({ name: "xgmem", version: "0.1.0" }, { instructions: INSTRUCTIONS });
+  const s = new McpServer({ name: "flashmemory", version: "0.1.0" }, { instructions: INSTRUCTIONS });
 
   const tool =
     <A>(fn: (a: A) => Promise<unknown>) =>

@@ -1,6 +1,6 @@
 // Knowledge graph end to end: memory writes -> outbox -> worker (extract, reconcile) -> FalkorDB -> API.
 // Needs Postgres and FalkorDB:
-//   DATABASE_URL=postgres://xgmem:xgmem@localhost:5434/xgmem_test XGMEM_FALKORDB_URL=redis://localhost:6380 npm test
+//   DATABASE_URL=postgres://xgmem:xgmem@localhost:5434/xgmem_test FLASHMEMORY_FALKORDB_URL=redis://localhost:6380 npm test
 import assert from "node:assert/strict";
 import { createServer } from "node:http";
 import { createRequire } from "node:module";
@@ -24,17 +24,17 @@ const mock = createServer((req, res) => {
 await new Promise((r) => mock.listen(0, "127.0.0.1", r));
 mock.unref();
 process.env.OPENROUTER_API_KEY = "test-key";
-process.env.XGMEM_LLM_URL = `http://127.0.0.1:${mock.address().port}`;
-process.env.XGMEM_EXTRACT_MODEL = "test/model";
+process.env.FLASHMEMORY_LLM_URL = `http://127.0.0.1:${mock.address().port}`;
+process.env.FLASHMEMORY_EXTRACT_MODEL = "test/model";
 // The test DB may hold events left by other suites; their extraction must not use up the budget.
-process.env.XGMEM_EXTRACT_PER_MINUTE = "100000";
+process.env.FLASHMEMORY_EXTRACT_PER_MINUTE = "100000";
 
 const require = createRequire(import.meta.url);
 require("reflect-metadata");
 
-const ready = process.env.DATABASE_URL && process.env.XGMEM_FALKORDB_URL;
+const ready = process.env.DATABASE_URL && process.env.FLASHMEMORY_FALKORDB_URL;
 const { engineAvailable, engineError } = require("../dist/knowledge/engine.js");
-const skip = !engineAvailable() ? engineError() : !ready && "DATABASE_URL and XGMEM_FALKORDB_URL not set";
+const skip = !engineAvailable() ? engineError() : !ready && "DATABASE_URL and FLASHMEMORY_FALKORDB_URL not set";
 test("knowledge graph API", { skip }, async (t) => {
   const { createApp } = require("../dist/app.js");
   const { assertSafeRole, migrate, pool } = require("../dist/db.js");

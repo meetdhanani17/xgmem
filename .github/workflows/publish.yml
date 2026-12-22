@@ -14,7 +14,7 @@ jobs:
     runs-on: ubuntu-latest
     env:
       # onnxruntime-node's installer fetches CUDA files on Linux x64 from a GitHub release
-      # that no longer exists (404). xgmem runs on CPU, so skip them.
+      # that no longer exists (404). FlashMemory runs on CPU, so skip them.
       ONNXRUNTIME_NODE_INSTALL_CUDA: skip
     steps:
       - uses: actions/checkout@v4
@@ -29,8 +29,8 @@ jobs:
           [ "v$v" = "$GITHUB_REF_NAME" ] || { echo "Tag $GITHUB_REF_NAME does not match package.json version $v"; exit 1; }
       - uses: actions/cache@v4
         with:
-          path: ~/.xgmem/models
-          key: xgmem-model-bge-small-en-v1.5
+          path: ~/.flashmemory/models
+          key: flashmemory-model-bge-small-en-v1.5
       - run: npm ci
       # prepublishOnly runs the tests before upload
       - run: npm publish

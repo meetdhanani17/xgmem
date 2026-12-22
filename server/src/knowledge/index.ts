@@ -1,3 +1,4 @@
+import "../env"; // old XGMEM_* setting names still work
 import { ForbiddenException, HttpException, NotFoundException } from "@nestjs/common";
 import { z } from "zod";
 import { audit, type Ctx, withUser } from "../db";
@@ -14,7 +15,7 @@ import { claimHistory, entityDetail, graphView, listEntities, type RankedClaim, 
 // xg_spaces() gives them, and graph names never come from the request.
 
 const requireGraph = () => {
-  if (!graphEnabled()) throw new HttpException("The knowledge graph is not enabled on this server (XGMEM_FALKORDB_URL)", 503);
+  if (!graphEnabled()) throw new HttpException("The knowledge graph is not enabled on this server (FLASHMEMORY_FALKORDB_URL)", 503);
 };
 const uuid = z.uuid();
 

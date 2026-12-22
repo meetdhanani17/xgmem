@@ -4,4 +4,5 @@ memory.json
 .env
 mcp-mem-index.ts
 .DS_Store
+flashmemory.md
 xgmem.md

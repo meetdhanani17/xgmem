@@ -9,7 +9,7 @@ export default function ConnectPage() {
       <h1>Connect an agent</h1>
       <div className="card">
         <p className="muted">
-          Pick the tool you use and paste its setup prompt into the agent, opened in your project. It connects xgmem (you sign in once
+          Pick the tool you use and paste its setup prompt into the agent, opened in your project. It connects FlashMemory (you sign in once
           in the browser, no token to copy), adds rules that make the agent search memory before each task and save what it learns, and
           saves the project's first memories. Paste it once per project; it's safe to paste again.
         </p>

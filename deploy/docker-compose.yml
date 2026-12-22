@@ -1,3 +1,4 @@
+# Settings: FLASHMEMORY_* in .env; the XGMEM_* names from before the rename to FlashMemory still work.
 # Production: Postgres, FalkorDB (knowledge graph) and the API/MCP server. nginx on the host provides HTTPS (see nginx.conf).
 # The dashboard (../web) is deployed separately, on Vercel; see README.md.
 #   cp .env.example .env   # edit it
@@ -11,7 +12,7 @@ services:
     restart: unless-stopped
     environment:
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
-      XGMEM_DB_PASSWORD: ${XGMEM_DB_PASSWORD:?set XGMEM_DB_PASSWORD in .env}
+      FLASHMEMORY_DB_PASSWORD: ${FLASHMEMORY_DB_PASSWORD:-${XGMEM_DB_PASSWORD:?set FLASHMEMORY_DB_PASSWORD in .env}}
     volumes:
       - ../server/db/init.sh:/docker-entrypoint-initdb.d/init.sh:ro
       - pgdata:/var/lib/postgresql/data
@@ -28,9 +29,9 @@ services:
     restart: unless-stopped
     environment:
       BROWSER: "0"
-      VALKEY_ARGS: --appendonly yes --maxmemory-policy noeviction --requirepass ${XGMEM_FALKORDB_PASSWORD:?set XGMEM_FALKORDB_PASSWORD in .env}
+      VALKEY_ARGS: --appendonly yes --maxmemory-policy noeviction --requirepass ${FLASHMEMORY_FALKORDB_PASSWORD:-${XGMEM_FALKORDB_PASSWORD:?set FLASHMEMORY_FALKORDB_PASSWORD in .env}}
       FALKORDB_ARGS: MAX_QUEUED_QUERIES 25 TIMEOUT 1000 RESULTSET_SIZE 10000
-      REDISCLI_AUTH: ${XGMEM_FALKORDB_PASSWORD}
+      REDISCLI_AUTH: ${FLASHMEMORY_FALKORDB_PASSWORD:-${XGMEM_FALKORDB_PASSWORD}}
     volumes:
       - falkordata:/var/lib/falkordb/data
     healthcheck:
@@ -40,41 +41,41 @@ services:
 
   server:
     build: ../server
-    image: xgmem-server
+    image: flashmemory-server
     restart: unless-stopped
     depends_on:
       db: { condition: service_healthy }
       falkordb: { condition: service_healthy }
     environment:
-      DATABASE_URL: postgres://xgmem:${XGMEM_DB_PASSWORD}@db:5432/xgmem
-      XGMEM_ORG: ${XGMEM_ORG:-xgmem}
-      XGMEM_ADMIN_EMAIL: ${XGMEM_ADMIN_EMAIL:?set XGMEM_ADMIN_EMAIL in .env}
-      XGMEM_ADMIN_NAME: ${XGMEM_ADMIN_NAME:-}
-      XGMEM_WEB_URL: https://${XGMEM_APP_DOMAIN}
-      XGMEM_ALLOW_SIGNUP: ${XGMEM_ALLOW_SIGNUP:-true}
-      XGMEM_SMTP_URL: ${XGMEM_SMTP_URL:-}
-      XGMEM_MAIL_FROM: ${XGMEM_MAIL_FROM:-}
+      DATABASE_URL: postgres://xgmem:${FLASHMEMORY_DB_PASSWORD:-${XGMEM_DB_PASSWORD}}@db:5432/xgmem
+      FLASHMEMORY_ORG: ${FLASHMEMORY_ORG:-${XGMEM_ORG:-flashmemory}}
+      FLASHMEMORY_ADMIN_EMAIL: ${FLASHMEMORY_ADMIN_EMAIL:-${XGMEM_ADMIN_EMAIL:?set FLASHMEMORY_ADMIN_EMAIL in .env}}
+      FLASHMEMORY_ADMIN_NAME: ${FLASHMEMORY_ADMIN_NAME:-${XGMEM_ADMIN_NAME:-}}
+      FLASHMEMORY_WEB_URL: https://${FLASHMEMORY_APP_DOMAIN:-${XGMEM_APP_DOMAIN}}
+      FLASHMEMORY_ALLOW_SIGNUP: ${FLASHMEMORY_ALLOW_SIGNUP:-${XGMEM_ALLOW_SIGNUP:-true}}
+      FLASHMEMORY_SMTP_URL: ${FLASHMEMORY_SMTP_URL:-${XGMEM_SMTP_URL:-}}
+      FLASHMEMORY_MAIL_FROM: ${FLASHMEMORY_MAIL_FROM:-${XGMEM_MAIL_FROM:-}}
       OPENROUTER_API_KEY: ${OPENROUTER_API_KEY:-}
-      XGMEM_EXTRACT_MODEL: ${XGMEM_EXTRACT_MODEL:-nvidia/nemotron-3.5-lightning:free}
-      XGMEM_CAPTURE_IDLE_MINUTES: ${XGMEM_CAPTURE_IDLE_MINUTES:-30}
-      XGMEM_AUTO_APPROVE_CONFIDENCE: ${XGMEM_AUTO_APPROVE_CONFIDENCE:-}
-      XGMEM_EXTRACT_PER_MINUTE: ${XGMEM_EXTRACT_PER_MINUTE:-} # empty = 10 LLM extraction calls a minute
-      XGMEM_EMBED_WORKERS: ${XGMEM_EMBED_WORKERS:-}
-      XGMEM_MIN_SIMILARITY: ${XGMEM_MIN_SIMILARITY:-}
+      FLASHMEMORY_EXTRACT_MODEL: ${FLASHMEMORY_EXTRACT_MODEL:-${XGMEM_EXTRACT_MODEL:-nvidia/nemotron-3.5-lightning:free}}
+      FLASHMEMORY_CAPTURE_IDLE_MINUTES: ${FLASHMEMORY_CAPTURE_IDLE_MINUTES:-${XGMEM_CAPTURE_IDLE_MINUTES:-30}}
+      FLASHMEMORY_AUTO_APPROVE_CONFIDENCE: ${FLASHMEMORY_AUTO_APPROVE_CONFIDENCE:-${XGMEM_AUTO_APPROVE_CONFIDENCE:-}}
+      FLASHMEMORY_EXTRACT_PER_MINUTE: ${FLASHMEMORY_EXTRACT_PER_MINUTE:-${XGMEM_EXTRACT_PER_MINUTE:-}} # empty = 10 LLM extraction calls a minute
+      FLASHMEMORY_EMBED_WORKERS: ${FLASHMEMORY_EMBED_WORKERS:-${XGMEM_EMBED_WORKERS:-}}
+      FLASHMEMORY_MIN_SIMILARITY: ${FLASHMEMORY_MIN_SIMILARITY:-${XGMEM_MIN_SIMILARITY:-}}
       # This API's public address: the OAuth issuer that ChatGPT / grok.com / Claude.ai connectors discover.
-      XGMEM_PUBLIC_URL: ${XGMEM_PUBLIC_URL:-}
+      FLASHMEMORY_PUBLIC_URL: ${FLASHMEMORY_PUBLIC_URL:-${XGMEM_PUBLIC_URL:-}}
       # Knowledge graph. Needs the engine in ../server/engine at build time (see README.md); without it the
       # graph stays off and everything else works.
-      XGMEM_FALKORDB_URL: redis://:${XGMEM_FALKORDB_PASSWORD}@falkordb:6379
+      FLASHMEMORY_FALKORDB_URL: redis://:${FLASHMEMORY_FALKORDB_PASSWORD:-${XGMEM_FALKORDB_PASSWORD}}@falkordb:6379
       # Daily check that adds memories missing from the graph and retries failures (hours; 0 = off), and
       # how many it queues per run at most (each costs an LLM call).
-      XGMEM_GRAPH_SYNC_HOURS: ${XGMEM_GRAPH_SYNC_HOURS:-24}
-      XGMEM_GRAPH_SYNC_MAX: ${XGMEM_GRAPH_SYNC_MAX:-1000}
-      # Playground's free option: the OpenRouter model (empty = XGMEM_EXTRACT_MODEL) and questions per user per hour.
-      XGMEM_PLAYGROUND_MODEL: ${XGMEM_PLAYGROUND_MODEL:-}
-      XGMEM_PLAYGROUND_FREE_PER_HOUR: ${XGMEM_PLAYGROUND_FREE_PER_HOUR:-30}
+      FLASHMEMORY_GRAPH_SYNC_HOURS: ${FLASHMEMORY_GRAPH_SYNC_HOURS:-${XGMEM_GRAPH_SYNC_HOURS:-24}}
+      FLASHMEMORY_GRAPH_SYNC_MAX: ${FLASHMEMORY_GRAPH_SYNC_MAX:-${XGMEM_GRAPH_SYNC_MAX:-1000}}
+      # Playground's free option: the OpenRouter model (empty = FLASHMEMORY_EXTRACT_MODEL) and questions per user per hour.
+      FLASHMEMORY_PLAYGROUND_MODEL: ${FLASHMEMORY_PLAYGROUND_MODEL:-${XGMEM_PLAYGROUND_MODEL:-}}
+      FLASHMEMORY_PLAYGROUND_FREE_PER_HOUR: ${FLASHMEMORY_PLAYGROUND_FREE_PER_HOUR:-${XGMEM_PLAYGROUND_FREE_PER_HOUR:-30}}
     # Localhost only: nginx on this machine terminates TLS and proxies to it (see nginx.conf).
-    ports: ["127.0.0.1:${XGMEM_PORT:-3000}:3000"]
+    ports: ["127.0.0.1:${FLASHMEMORY_PORT:-${XGMEM_PORT:-3000}}:3000"]
 
 volumes:
   pgdata:

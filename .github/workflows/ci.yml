@@ -15,7 +15,7 @@ jobs:
     runs-on: ${{ matrix.os }}
     env:
       # onnxruntime-node's installer fetches CUDA files on Linux x64 from a GitHub release
-      # that no longer exists (404). xgmem runs on CPU, so skip them.
+      # that no longer exists (404). FlashMemory runs on CPU, so skip them.
       ONNXRUNTIME_NODE_INSTALL_CUDA: skip
     steps:
       - uses: actions/checkout@v4
@@ -26,7 +26,7 @@ jobs:
       # The embedding model (~65MB) is downloaded on first use; keep it between runs.
       - uses: actions/cache@v4
         with:
-          path: ~/.xgmem/models
-          key: xgmem-model-bge-small-en-v1.5
+          path: ~/.flashmemory/models
+          key: flashmemory-model-bge-small-en-v1.5
       - run: npm ci
       - run: npm test

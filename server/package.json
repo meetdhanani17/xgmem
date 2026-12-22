@@ -1,8 +1,8 @@
 {
-  "name": "xgmem-server",
+  "name": "flashmemory-server",
   "version": "0.1.0",
   "private": true,
-  "description": "xgmem central memory server: org, project and personal memories for AI coding agents",
+  "description": "FlashMemory central memory server: org, project and personal memories for AI coding agents",
   "license": "UNLICENSED",
   "engines": {
     "node": ">=24"

@@ -1,5 +1,5 @@
 // End-to-end check: spawns the built server over stdio like a real MCP client would.
-// Uses a temp XGMEM_HOME; the embedding model is reused from ~/.xgmem/models.
+// Uses a temp FLASHMEMORY_HOME; the embedding model is reused from ~/.xgmem/models.
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 import assert from "node:assert/strict";
@@ -11,18 +11,19 @@ const Database = Number(process.versions.node.split(".")[0]) >= 24
   ? (await import("node:sqlite")).DatabaseSync
   : (await import("better-sqlite3-v11")).default;
 
-const home = fs.mkdtempSync(path.join(os.tmpdir(), "xgmem-home-"));
-const proj = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), "xgmem-proj-")));
+const home = fs.mkdtempSync(path.join(os.tmpdir(), "flashmemory-home-"));
+const proj = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), "flashmemory-proj-")));
 
 // A git repo inside a plain (non-git) parent folder, with one commit so it has a root commit.
-const parent = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), "xgmem-parent-")));
+const parent = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), "flashmemory-parent-")));
 const repo = path.join(parent, "repo");
 fs.mkdirSync(repo);
 const git = (...args) => execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@t", ...args], { cwd: repo, stdio: "ignore" });
 git("init", "-q");
 git("commit", "-q", "--allow-empty", "-m", "init");
 
-// Old database (no `root` column, project keyed by path) with one memory, to check it gets adopted.
+// Old database (no `root` column, project keyed by path) with one memory, to check it gets adopted. It is
+// named xgmem.db, from before the rename to FlashMemory: an existing one keeps being used.
 const old = new Database(path.join(home, "xgmem.db"));
 old.exec(`CREATE TABLE memories (id INTEGER PRIMARY KEY, project TEXT NOT NULL, title TEXT NOT NULL,
   content TEXT NOT NULL, tags TEXT NOT NULL DEFAULT '', files TEXT NOT NULL DEFAULT '{}',
@@ -31,12 +32,12 @@ old.exec(`CREATE TABLE memories (id INTEGER PRIMARY KEY, project TEXT NOT NULL, 
   INSERT INTO memories VALUES (1, '${repo.replace(/'/g, "''")}', 'Legacy', 'Deploys run through zebracorn.', '', '{}', '2025-01-01');
   INSERT INTO memories_fts (rowid, title, content, tags) VALUES (1, 'Legacy', 'Deploys run through zebracorn.', '');`);
 old.close();
-const client = new Client({ name: "xgmem-test", version: "0" });
+const client = new Client({ name: "flashmemory-test", version: "0" });
 await client.connect(
   new StdioClientTransport({
     command: process.execPath,
     args: ["dist/index.js"],
-    env: { ...process.env, XGMEM_HOME: home },
+    env: { ...process.env, FLASHMEMORY_HOME: home },
     stderr: "ignore",
   })
 );
@@ -46,7 +47,7 @@ const call = async (name, args) => {
   assert(!r.isError, r.content[0].text);
   return r.content[0].text;
 };
-const digest = () => fs.readFileSync(path.join(proj, "xgmem.md"), "utf8");
+const digest = () => fs.readFileSync(path.join(proj, "flashmemory.md"), "utf8");
 
 await call("remember", {
   projectPath: proj,
@@ -80,7 +81,7 @@ assert.match(await call("recall", { ids: [weakId] }), new RegExp(`^## #${weakId}
 await call("remember", { projectPath: proj, title: "Billing", content: "Payments moved to Paddle." });
 assert.equal(digest().match(/Billing/g).length, 1);
 assert.match(await call("recall", { projectPath: proj, query: "payments provider", limit: 1 }), /Paddle/);
-assert.match(fs.readFileSync(path.join(home, "xgmem.md"), "utf8"), /Team style/);
+assert.match(fs.readFileSync(path.join(home, "flashmemory.md"), "utf8"), /Team style/);
 
 // Long text: a fact far past the 512-token window is still found by meaning.
 await call("remember", {
@@ -115,7 +116,7 @@ assert.match(await call("recall", { projectPath: proj, query: "connection pool",
 fs.rmSync(path.join(proj, "db.ts"));
 assert.match(await call("stale", { projectPath: proj }), /changed: db\.ts/); // deleted file counts as changed
 
-// Forget removes it from search and from xgmem.md.
+// Forget removes it from search and from the index.
 const id = Number(digest().match(/#(\d+) Auth flow/)[1]);
 await call("forget", { id });
 assert.doesNotMatch(digest(), /Auth flow/);
@@ -134,7 +135,15 @@ fs.mkdirSync(path.join(moved, "src"));
 assert.match(await call("recall", { projectPath: path.join(moved, "src"), query: "cache lifetime", limit: 1 }), /Cache TTL/);
 assert.match(await call("stale", { projectPath: moved }), /up to date/); // file hashes resolve at the new location
 await call("remember", { projectPath: moved, title: "Cache TTL", content: "Cache entries live 60 seconds.", files: ["cache.ts"] });
-assert.match(fs.readFileSync(path.join(moved, "xgmem.md"), "utf8"), /Cache TTL/);
+assert.match(fs.readFileSync(path.join(moved, "flashmemory.md"), "utf8"), /Cache TTL/);
+
+// A project set up before the rename keeps its xgmem.md (people's rules files load it with @xgmem.md).
+const legacyProj = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), "flashmemory-legacy-")));
+fs.writeFileSync(path.join(legacyProj, "xgmem.md"), "# old index\n");
+await call("remember", { projectPath: legacyProj, title: "Legacy index name", content: "Projects with an xgmem.md keep using it after the rename." });
+assert.match(fs.readFileSync(path.join(legacyProj, "xgmem.md"), "utf8"), /Legacy index name/);
+assert.ok(!fs.existsSync(path.join(legacyProj, "flashmemory.md")));
+assert.ok(fs.existsSync(path.join(home, "xgmem.db")) && !fs.existsSync(path.join(home, "flashmemory.db")), "kept using the existing xgmem.db");
 
 // Parent folder outside any repo searches the projects below it, but not unrelated ones.
 assert.match(await call("recall", { projectPath: parent, query: "cache lifetime", limit: 1 }), /Cache TTL/);
@@ -144,4 +153,4 @@ await client.close();
 fs.rmSync(parent, { recursive: true, force: true });
 fs.rmSync(proj, { recursive: true, force: true });
 fs.rmSync(home, { recursive: true, force: true });
-console.log("xgmem e2e: ok");
+console.log("FlashMemory e2e: ok");

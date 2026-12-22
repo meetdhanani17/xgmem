@@ -3,7 +3,7 @@
 // vocabulary across projects (retries, auth, caching) so scoping and ranking actually matter.
 //
 //   DATABASE_URL=postgres://xgmem:xgmem@localhost:5434/xgmem_test node bench/eval.mjs
-//   XGMEM_MIN_SIMILARITY=-1 ... disables the similarity floor (old behaviour) for comparison.
+//   FLASHMEMORY_MIN_SIMILARITY=-1 ... disables the similarity floor (old behaviour) for comparison.
 //   EVAL_OUT=/path/result.json writes the per-query results.
 import fs from "node:fs";
 import { createRequire } from "node:module";
@@ -254,7 +254,7 @@ for (const c of cats) {
 }
 const pos = results.filter((r) => r.want);
 const overall = {
-  minSimilarity: process.env.XGMEM_MIN_SIMILARITY ?? "default",
+  minSimilarity: process.env.FLASHMEMORY_MIN_SIMILARITY ?? "default",
   hit1: +(pos.filter((r) => r.rank === 1).length / pos.length).toFixed(3),
   hit3: +(pos.filter((r) => r.rank >= 1 && r.rank <= 3).length / pos.length).toFixed(3),
   mrr: +(pos.reduce((s, r) => s + (r.rank ? 1 / r.rank : 0), 0) / pos.length).toFixed(3),

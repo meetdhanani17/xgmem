@@ -1,3 +1,4 @@
+import "./env"; // old XGMEM_* setting names still work
 import { BadRequestException, HttpException, NotFoundException } from "@nestjs/common";
 import WordExtractor from "word-extractor";
 import { z } from "zod";
@@ -18,7 +19,7 @@ import { redact, stripPrivate } from "./redact";
 export const MAX_BYTES = 10 * 1024 * 1024;
 const MAX_CHARS = 240_000; // 8 windows; longer documents are cut, and the import says so
 const WINDOW_CHARS = 30_000;
-const MIN_CONFIDENCE = () => Number(process.env.XGMEM_EXTRACT_MIN_CONFIDENCE ?? 0.6);
+const MIN_CONFIDENCE = () => Number(process.env.FLASHMEMORY_EXTRACT_MIN_CONFIDENCE ?? 0.6);
 const DUPLICATE_SIMILARITY = 0.9; // cosine; as in capture
 const MAX_ATTEMPTS = 3;
 

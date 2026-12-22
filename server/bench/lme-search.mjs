@@ -5,7 +5,7 @@
 //   DATABASE_URL=postgres://xgmem:xgmem@localhost:5434/xgmem_test \
 //     node bench/lme-search.mjs <longmemeval_s_cleaned.json> <results.jsonl> [label]
 //
-// Server settings (e.g. XGMEM_RERANK) come from the environment, as for the server. Per question it
+// Server settings (e.g. FLASHMEMORY_RERANK) come from the environment, as for the server. Per question it
 // runs one search for 30 results (the default search returns the first 10 of them), so it reports:
 //   any@k / all@k / ndcg@k   evidence sessions in the top k (k = 5, 10), as the official metrics
 //   any@30 / all@30          the ceiling a reranker can reach: evidence among the top 30 candidates

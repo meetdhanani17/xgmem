@@ -1,3 +1,4 @@
+import "../env"; // old XGMEM_* setting names still work
 import type { PoolClient } from "pg";
 import { pool } from "../db";
 import { embed } from "../embed";
@@ -221,7 +222,7 @@ let timer: NodeJS.Timeout | undefined;
 
 export function startKnowledgeWorker() {
   if (!graphEnabled()) {
-    if (!process.env.XGMEM_FALKORDB_URL) console.log("knowledge: graph off (set XGMEM_FALKORDB_URL to enable)");
+    if (!process.env.FLASHMEMORY_FALKORDB_URL) console.log("knowledge: graph off (set FLASHMEMORY_FALKORDB_URL to enable)");
     else console.warn(`knowledge: graph off: ${engineError()}`);
     return;
   }

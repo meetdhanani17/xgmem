@@ -8,8 +8,8 @@
 //   DATABASE_URL=postgres://xgmem:xgmem@localhost:5434/xgmem_test \
 //     node bench/longmemeval.mjs <longmemeval_s_cleaned.json> <results.jsonl> [sample]
 // Appends one line per question and skips ids already in results.jsonl (resumable). The sample is
-// stratified by question type. XGMEM_MIN_SIMILARITY=-1 disables the relevance floor for comparison.
-// With the knowledge graph on (XGMEM_FALKORDB_URL and the engine installed), each question's sessions
+// stratified by question type. FLASHMEMORY_MIN_SIMILARITY=-1 disables the relevance floor for comparison.
+// With the knowledge graph on (FLASHMEMORY_FALKORDB_URL and the engine installed), each question's sessions
 // also go through the graph worker and /v1/knowledge/search is scored the same way ("graph": sessions
 // of its passages and claim sources, in rank order). LME_DROP_GRAPHS=1 drops each question's graph
 // once it is scored, so FalkorDB memory stays flat over a full run (scores are unaffected).

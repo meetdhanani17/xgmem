@@ -1,3 +1,4 @@
+import "./env"; // old XGMEM_* setting names still work
 import { z } from "zod";
 import { audit, type Ctx, pool, tx, withUser } from "./db";
 import { embedMemory } from "./embed";
@@ -8,12 +9,12 @@ import { redact, stripPrivate } from "./redact";
 
 // Automatic capture. Agent plugins post each finished turn of a session here (prompt + final reply,
 // no tool output). A worker extracts memories once the session ends or goes quiet, saves them as
-// 'pending' for review (or 'active' at or above XGMEM_AUTO_APPROVE_CONFIDENCE), and deletes the captured text.
+// 'pending' for review (or 'active' at or above FLASHMEMORY_AUTO_APPROVE_CONFIDENCE), and deletes the captured text.
 
-const IDLE_MINUTES = () => Number(process.env.XGMEM_CAPTURE_IDLE_MINUTES ?? 30);
-const MIN_CONFIDENCE = () => Number(process.env.XGMEM_EXTRACT_MIN_CONFIDENCE ?? 0.6);
+const IDLE_MINUTES = () => Number(process.env.FLASHMEMORY_CAPTURE_IDLE_MINUTES ?? 30);
+const MIN_CONFIDENCE = () => Number(process.env.FLASHMEMORY_EXTRACT_MIN_CONFIDENCE ?? 0.6);
 /** Extracted memories at or above this confidence skip the inbox. Unset or empty = review everything. */
-const AUTO_APPROVE = () => Number(process.env.XGMEM_AUTO_APPROVE_CONFIDENCE || Infinity);
+const AUTO_APPROVE = () => Number(process.env.FLASHMEMORY_AUTO_APPROVE_CONFIDENCE || Infinity);
 const DUPLICATE_SIMILARITY = 0.9; // cosine; at or above this an extracted memory is a duplicate
 const MAX_TRANSCRIPT_CHARS = 120_000; // sent to the LLM; the newest part wins
 const MAX_ATTEMPTS = 3;

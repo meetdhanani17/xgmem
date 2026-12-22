@@ -181,7 +181,7 @@ export function Playground({ options, places }: { options: Options; places: Plac
               </a>
             </div>
             <p className="small muted">
-              The key is sent with each question to your xgmem server, which passes it to {info?.label} for that request. It is never stored on the server.
+              The key is sent with each question to your FlashMemory server, which passes it to {info?.label} for that request. It is never stored on the server.
               Usage is billed to your {info?.label} account.
             </p>
           </div>

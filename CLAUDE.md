@@ -1,12 +1,12 @@
-@xgmem.md
+@flashmemory.md
 
-## Memory (xgmem)
+## Memory (FlashMemory)
 
-If xgmem.md doesn't exist at the repo root yet, xgmem has no memories for this project. Before your first task, explore the repo and save 10-15 memories with `remember` (projectPath = repo root) covering architecture, main flows, config and gotchas, with `files` = the files each one describes. If the xgmem tools aren't available, skip this and tell me.
+If flashmemory.md doesn't exist at the repo root yet, FlashMemory has no memories for this project. Before your first task, explore the repo and save 10-15 memories with `remember` (projectPath = repo root) covering architecture, main flows, config and gotchas, with `files` = the files each one describes. If the FlashMemory tools aren't available, skip this and tell me.
 
 Before reading code to answer a question or start a task:
 
-1. Look at the titles in xgmem.md, then call xgmem `recall` with a short query and `projectPath` set to this repo's root.
+1. Look at the titles in flashmemory.md, then call FlashMemory `recall` with a short query and `projectPath` set to this repo's root.
 2. If the results answer it, use them and don't re-read those files. Weaker matches come back as one-liners; call `recall` with their `ids` only if you need them. If a result is marked STALE, re-read only the files it lists.
 3. If nothing relevant comes back, or it's not enough, explore the code as usual.
 

@@ -1,9 +1,10 @@
+import "../env"; // old XGMEM_* setting names still work
 import fs from "node:fs";
 import path from "node:path";
 
 // The knowledge engine: memory extraction, reconciliation and ranking. It is a separate, compiled
 // component (a Node.js addon), not part of this repository: put the .node file in server/engine/
-// or point XGMEM_ENGINE at it. Without it the knowledge graph stays off and memories work as before.
+// or point FLASHMEMORY_ENGINE at it. Without it the knowledge graph stays off and memories work as before.
 //
 // Structured values cross into the addon as JSON text (faster than per-field N-API conversion).
 
@@ -43,7 +44,7 @@ export type SourceInfo = {
   kind: string;
   context: string | null;
   origin: string | null;
-  observedAt: string; // ISO; when xgmem learned it (from the ledger, so rebuilds are identical)
+  observedAt: string; // ISO; when FlashMemory learned it (from the ledger, so rebuilds are identical)
   supersedesId: string | null; // the source this one revises (previous memory version)
   contentHash: string;
 };
@@ -127,7 +128,7 @@ type Native = {
 };
 
 function engineFile() {
-  if (process.env.XGMEM_ENGINE) return path.resolve(process.env.XGMEM_ENGINE);
+  if (process.env.FLASHMEMORY_ENGINE) return path.resolve(process.env.FLASHMEMORY_ENGINE);
   let libc = "";
   if (process.platform === "linux") {
     const report = process.report?.getReport() as { header?: { glibcVersionRuntime?: string } } | undefined;
@@ -155,7 +156,7 @@ function load(): Native | null {
 /** Whether the compiled engine is installed and loads. */
 export const engineAvailable = () => load() !== null;
 /** Why it is not, for the startup log. */
-export const engineError = () => (load() ? "" : `knowledge engine ${loadError}; set XGMEM_ENGINE or put the .node file in server/engine/`);
+export const engineError = () => (load() ? "" : `knowledge engine ${loadError}; set FLASHMEMORY_ENGINE or put the .node file in server/engine/`);
 
 function n(): Native {
   const e = load();

@@ -22,8 +22,8 @@ const mock = createServer((req, res) => {
 await new Promise((r) => mock.listen(0, "127.0.0.1", r));
 mock.unref();
 process.env.OPENROUTER_API_KEY = "test-key";
-process.env.XGMEM_LLM_URL = `http://127.0.0.1:${mock.address().port}`;
-process.env.XGMEM_EXTRACT_PER_MINUTE = "100000";
+process.env.FLASHMEMORY_LLM_URL = `http://127.0.0.1:${mock.address().port}`;
+process.env.FLASHMEMORY_EXTRACT_PER_MINUTE = "100000";
 
 const require = createRequire(import.meta.url);
 require("reflect-metadata");

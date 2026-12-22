@@ -1,4 +1,4 @@
-# xgmem-server
+# flashmemory-server
 
 Central memory server for AI coding agents. Personal, organization and project memories live on
 one server; Codex, Cursor, Claude Code and any MCP client share them over a hosted MCP endpoint.
@@ -11,7 +11,7 @@ one server; Codex, Cursor, Claude Code and any MCP client share them over a host
   built from memories and documents by the memory extractor engine; rebuildable from Postgres
   (see [Knowledge graph](#knowledge-graph))
 - **Authorization** in the API (`xg_spaces()`), with **row-level security** as defense in depth
-- **Embeddings** run in-process (bge-small-en-v1.5, ONNX, CPU); memory text never leaves the server — on a pool of worker threads (`XGMEM_EMBED_WORKERS`, default half the CPUs, ~160 MB each) so inference never blocks request handling
+- **Embeddings** run in-process (bge-small-en-v1.5, ONNX, CPU); memory text never leaves the server — on a pool of worker threads (`FLASHMEMORY_EMBED_WORKERS`, default half the CPUs, ~160 MB each) so inference never blocks request handling
 
 ## Access model
 
@@ -33,12 +33,12 @@ memory and all its versions. Every write, search and admin action is in `audit_l
 Only Docker is required.
 
 ```sh
-cp .env.example .env            # set XGMEM_ORG, XGMEM_ADMIN_EMAIL, and real passwords on a server
+cp .env.example .env            # set FLASHMEMORY_ORG, FLASHMEMORY_ADMIN_EMAIL, and real passwords on a server
 docker compose up -d
 docker compose logs server      # first boot prints the admin's invite link and an API token, once
 ```
 
-The dashboard (`../web`, Next.js) is deployed separately; set `XGMEM_WEB_URL` to its address so the
+The dashboard (`../web`, Next.js) is deployed separately; set `FLASHMEMORY_WEB_URL` to its address so the
 first-boot invite link points at it.
 
 That starts Postgres 17 + pgvector, creates the database and app role, applies migrations,
@@ -50,9 +50,9 @@ containers restart automatically. Data lives in the `xgmem_pgdata` volume.
   `docker compose down -v` (deletes all memories), then `up -d` again.
 - Put TLS in front for a server (ALB, Caddy, nginx). Tokens are bearer secrets.
 - Sign-up is open by default: anyone can create an account at `/signup` on the dashboard. They
-  get their own workspace, where they create projects and invite people. Set `XGMEM_SMTP_URL`
-  (and `XGMEM_MAIL_FROM`) so sign-up and password-reset emails are actually sent. Without it, the email is
-  printed in `docker compose logs server`. `XGMEM_ALLOW_SIGNUP=false` makes the server invite-only.
+  get their own workspace, where they create projects and invite people. Set `FLASHMEMORY_SMTP_URL`
+  (and `FLASHMEMORY_MAIL_FROM`) so sign-up and password-reset emails are actually sent. Without it, the email is
+  printed in `docker compose logs server`. `FLASHMEMORY_ALLOW_SIGNUP=false` makes the server invite-only.
 - Managed Postgres instead (RDS etc.): run the SQL in `db/init.sh` as a superuser, then run only
   the `server` image with `DATABASE_URL`. The app role must not be superuser or have `BYPASSRLS`;
   the server refuses to start if it is.
@@ -65,7 +65,7 @@ DATABASE_URL=postgres://xgmem:xgmem@localhost:5434/xgmem_test npm test
 
 ## API
 
-Three bearer credentials, all random and stored only as SHA-256: **API tokens** (`xgm_…`, for
+Three bearer credentials, all random and stored only as SHA-256: **API tokens** (`fmm_…`, for
 agents, no expiry), **sessions** (`xgs_…`, dashboard login, 7 days) and **invites** (`xgi_…`,
 one-time set-password link, 7 days; never accepted as an API credential), plus **OAuth** tokens
 for apps that sign in instead (`xgo_…` access, 1 hour, accepted only on `/mcp`; `xgr_…` refresh,
@@ -77,7 +77,7 @@ Without a credential:
 | ---------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `POST /v1/auth/login` `{email, password, organizationId?}` | session; 10 failures per email lock it for 15 min                                                                                                                                                                       |
 | `GET /v1/auth/options`                                     | `{signup}`: whether self-service sign-up is on                                                                                                                                                                          |
-| `POST /v1/auth/signup` `{email, name?, workspace?}`        | `202`; emails a one-time link (an invite into a new workspace of their own) to confirm and set a password. A taken email gets a password-reset email instead, with the same answer. Off with `XGMEM_ALLOW_SIGNUP=false` |
+| `POST /v1/auth/signup` `{email, name?, workspace?}`        | `202`; emails a one-time link (an invite into a new workspace of their own) to confirm and set a password. A taken email gets a password-reset email instead, with the same answer. Off with `FLASHMEMORY_ALLOW_SIGNUP=false` |
 | `POST /v1/auth/forgot` `{email}`                           | `202`; emails a one-time link to set a new password (also resends a lost invite). Same answer for unknown emails; works with sign-up off. Sign-up and forgot share a limit of 3 emails per address per 15 min           |
 | `GET /v1/auth/invite/:token`                               | who an invite is for                                                                                                                                                                                                    |
 | `POST /v1/auth/invite` `{token, password, name?}`          | set password, end other sessions, get a session                                                                                                                                                                         |
@@ -118,7 +118,7 @@ OAuth 2.1 for MCP clients (MCP authorization spec), without a credential: `GET
 `/oauth/consent` page), `POST /oauth/token` (form-encoded `authorization_code` / `refresh_token`).
 An unauthenticated `/mcp` call answers `401` with `WWW-Authenticate: Bearer resource_metadata=…`.
 With a dashboard session: `GET /v1/oauth/requests/:id`, `POST …/approve|deny`, `GET /v1/oauth/apps`,
-`DELETE /v1/oauth/apps/:clientId` (disconnect). Set `XGMEM_PUBLIC_URL` to this API's public address.
+`DELETE /v1/oauth/apps/:clientId` (disconnect). Set `FLASHMEMORY_PUBLIC_URL` to this API's public address.
 
 ## Connect agents
 
@@ -126,18 +126,18 @@ With a dashboard session: `GET /v1/oauth/requests/:id`, `POST …/approve|deny`,
 `https://xgmem.example.com/mcp`, choose OAuth if asked, and sign in and approve on the dashboard.
 They have no hooks: memory works through the tools.
 
-**Claude Code**: the plugin in `plugins/xgmem`. **Codex, Cursor, Grok Build**: `node
-plugins/xgmem/scripts/setup.mjs all` adds the MCP server and the hooks (see the plugin README).
+**Claude Code**: the plugin in `plugins/flashmemory`. **Codex, Cursor, Grok Build**: `node
+plugins/flashmemory/scripts/setup.mjs all` adds the MCP server and the hooks (see the plugin README).
 MCP tools only, by hand:
 
-Each developer gets a token (`POST /v1/tokens`) and keeps it in `XGMEM_TOKEN`.
+Each developer gets a token (`POST /v1/tokens`) and keeps it in `FLASHMEMORY_TOKEN`.
 
 Codex (`~/.codex/config.toml`):
 
 ```toml
-[mcp_servers.xgmem]
+[mcp_servers.flashmemory]
 url = "https://xgmem.example.com/mcp"
-bearer_token_env_var = "XGMEM_TOKEN"
+bearer_token_env_var = "FLASHMEMORY_TOKEN"
 ```
 
 Cursor (`~/.cursor/mcp.json`):
@@ -145,9 +145,9 @@ Cursor (`~/.cursor/mcp.json`):
 ```json
 {
   "mcpServers": {
-    "xgmem": {
+    "flashmemory": {
       "url": "https://xgmem.example.com/mcp",
-      "headers": { "Authorization": "Bearer ${env:XGMEM_TOKEN}" }
+      "headers": { "Authorization": "Bearer ${env:FLASHMEMORY_TOKEN}" }
     }
   }
 }
@@ -156,7 +156,7 @@ Cursor (`~/.cursor/mcp.json`):
 Claude Code:
 
 ```sh
-claude mcp add --transport http xgmem https://xgmem.example.com/mcp --header "Authorization: Bearer $XGMEM_TOKEN"
+claude mcp add --transport http FlashMemory https://xgmem.example.com/mcp --header "Authorization: Bearer $FLASHMEMORY_TOKEN"
 ```
 
 ## Automatic capture
@@ -164,11 +164,11 @@ claude mcp add --transport http xgmem https://xgmem.example.com/mcp --header "Au
 Off until `OPENROUTER_API_KEY` is set in `.env` (the key lives only there). Agent hooks send each
 turn to `POST /v1/capture`; secrets and `<private>…</private>` blocks are redacted before
 anything is stored. A session is processed when the hook sends `end: true` or after
-`XGMEM_CAPTURE_IDLE_MINUTES` (30) without new turns: the worker sends the transcript to
-`XGMEM_EXTRACT_MODEL` on OpenRouter, saves what it extracts as **pending** memories (personal, or
+`FLASHMEMORY_CAPTURE_IDLE_MINUTES` (30) without new turns: the worker sends the transcript to
+`FLASHMEMORY_EXTRACT_MODEL` on OpenRouter, saves what it extracts as **pending** memories (personal, or
 the project when the repo is linked; never org-wide), skips near-duplicates, and deletes the
 transcript. Pending memories are not searchable until approved in the dashboard inbox. With
-`XGMEM_AUTO_APPROVE_CONFIDENCE` set (e.g. 0.85), memories the model rates at least that confident are
+`FLASHMEMORY_AUTO_APPROVE_CONFIDENCE` set (e.g. 0.85), memories the model rates at least that confident are
 saved as active straight away; the rest still wait in the inbox. Admins can
 turn capture off per project. Explicit saves over MCP never depend on any of this.
 
@@ -176,13 +176,13 @@ Free OpenRouter models may log prompts; pick a model whose data policy fits code
 
 ## Claude Code plugin
 
-`plugins/xgmem` adds the MCP tools and four hooks: session start loads context for the repo,
+`plugins/flashmemory` adds the MCP tools and four hooks: session start loads context for the repo,
 each prompt adds matching memories, each finished turn is sent to capture (async), session end
 closes it. Hooks fail open: a slow or down server never blocks Claude Code.
 
 ```sh
 claude plugin marketplace add meetdhanani17/xgmem --sparse .claude-plugin plugins   # or a local checkout path
-claude plugin install xgmem@xgmem --config server_url=https://xgmem.example.com --config api_token=<token>
+claude plugin install flashmemory@flashmemory --config server_url=https://xgmem.example.com --config api_token=<token>
 ```
 
 ## Knowledge graph
@@ -190,16 +190,16 @@ claude plugin install xgmem@xgmem --config server_url=https://xgmem.example.com 
 Needs FalkorDB (the `falkordb` service in `docker compose`) and the **knowledge engine**, a separate
 compiled component (memory extractor, reconciliation, ranking) that is not in this repository: put
 its `.node` build in [`server/engine/`](engine/README.md) (`npm run engine:fetch` downloads the release
-build, `npm run engine:build` builds it from a local checkout with Rust) or set `XGMEM_ENGINE`. Without either, or
-with `XGMEM_FALKORDB_URL=` (empty), the graph is off and everything else works as before. Memories
+build, `npm run engine:build` builds it from a local checkout with Rust) or set `FLASHMEMORY_ENGINE`. Without either, or
+with `FLASHMEMORY_FALKORDB_URL=` (empty), the graph is off and everything else works as before. Memories
 stay the primary record. The graph turns them
 into knowledge that can be reconciled: what is true now, what changed and when, which sources say so,
 and where they disagree.
 
-New and changed memories reach the graph within seconds. A daily check (`XGMEM_GRAPH_SYNC_HOURS`,
+New and changed memories reach the graph within seconds. A daily check (`FLASHMEMORY_GRAPH_SYNC_HOURS`,
 default 24; `npm run graph:sync` runs it now) repairs what that misses, in every space: memories with no
 graph entry yet, sources extracted without an LLM (once a key is set) or by an older extractor, and
-failed updates. At most `XGMEM_GRAPH_SYNC_MAX` (1000) are queued per run, since each costs an LLM call.
+failed updates. At most `FLASHMEMORY_GRAPH_SYNC_MAX` (1000) are queued per run, since each costs an LLM call.
 
 ```
 memory save/update/approve/forget, POST /v1/knowledge/ingest
@@ -238,8 +238,8 @@ retrieval   exact entity/identifier → full-text + vector → 1-hop expansion �
 - **Rebuild** (`POST /v1/knowledge/rebuild {space}`) drops the space's graph and replays its sources
   from Postgres using the stored extractions (no new LLM calls; `reextract: true` to redo them). It
   also backfills memories saved before the graph was on.
-- Thresholds (`XGMEM_KG_*`, read by the engine) are starting heuristics: calibrate on your data.
-- The server makes the LLM calls (its key, its rate budget, `XGMEM_EXTRACT_PER_MINUTE`); the engine
+- Thresholds (`FLASHMEMORY_KG_*`, read by the engine) are starting heuristics: calibrate on your data.
+- The server makes the LLM calls (its key, its rate budget, `FLASHMEMORY_EXTRACT_PER_MINUTE`); the engine
   writes the prompts and validates the replies. `src/knowledge/engine.ts` is the interface.
 
 | Route                                               |                                                              |
@@ -255,7 +255,7 @@ retrieval   exact entity/identifier → full-text + vector → 1-hop expansion �
 | `GET /v1/knowledge/status`                          | per space: revision, pending, dead events, last error       |
 
 MCP adds `search_knowledge`, `knowledge_history` and `ingest_document`, and `search_memory` appends
-the top current claims. Tests: with the engine installed, `XGMEM_FALKORDB_URL=redis://localhost:6380`
+the top current claims. Tests: with the engine installed, `FLASHMEMORY_FALKORDB_URL=redis://localhost:6380`
 (any FalkorDB, e.g. `docker run -p 6380:6379 falkordb/falkordb:6.2.1`) together with `DATABASE_URL`
 runs `test/knowledge*.test.mjs` against real FalkorDB; without the engine they are skipped.
 

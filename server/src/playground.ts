@@ -1,3 +1,4 @@
+import "./env"; // old XGMEM_* setting names still work
 import Anthropic from "@anthropic-ai/sdk";
 import { BadRequestException, HttpException } from "@nestjs/common";
 import { z } from "zod";
@@ -19,12 +20,12 @@ const PROVIDERS = ["free", "anthropic", "openai", "gemini"] as const;
 type Provider = (typeof PROVIDERS)[number];
 const NAMES: Record<Provider, string> = { free: "the free model", anthropic: "Anthropic", openai: "OpenAI", gemini: "Google" };
 const DEFAULT_MODEL: Partial<Record<Provider, string>> = { anthropic: "claude-haiku-5-5" };
-const FREE_MODEL = () => process.env.XGMEM_PLAYGROUND_MODEL || extractionModel();
-const FREE_PER_HOUR = () => Number(process.env.XGMEM_PLAYGROUND_FREE_PER_HOUR) || 30;
+const FREE_MODEL = () => process.env.FLASHMEMORY_PLAYGROUND_MODEL || extractionModel();
+const FREE_PER_HOUR = () => Number(process.env.FLASHMEMORY_PLAYGROUND_FREE_PER_HOUR) || 30;
 // Overridable for tests and self-hosted gateways.
-const OPENAI_URL = () => (process.env.XGMEM_OPENAI_URL || "https://api.openai.com/v1").replace(/\/$/, "");
-const GEMINI_URL = () => (process.env.XGMEM_GEMINI_URL || "https://generativelanguage.googleapis.com/v1beta").replace(/\/$/, "");
-const OPENROUTER_URL = () => (process.env.XGMEM_LLM_URL ?? "https://openrouter.ai/api/v1").replace(/\/$/, "");
+const OPENAI_URL = () => (process.env.FLASHMEMORY_OPENAI_URL || "https://api.openai.com/v1").replace(/\/$/, "");
+const GEMINI_URL = () => (process.env.FLASHMEMORY_GEMINI_URL || "https://generativelanguage.googleapis.com/v1beta").replace(/\/$/, "");
+const OPENROUTER_URL = () => (process.env.FLASHMEMORY_LLM_URL ?? "https://openrouter.ai/api/v1").replace(/\/$/, "");
 const MAX_OUTPUT_TOKENS = 8000;
 const CONTEXT_CHARS = 14_000; // memory text given to the model per question
 const PER_MEMORY_CHARS = 2_000;
@@ -73,7 +74,7 @@ async function getJson(provider: Provider, url: string, headers: Record<string, 
 }
 
 const anthropicClient = (apiKey: string) =>
-  new Anthropic({ apiKey, baseURL: process.env.XGMEM_ANTHROPIC_URL || undefined, maxRetries: 1, timeout: 120_000 });
+  new Anthropic({ apiKey, baseURL: process.env.FLASHMEMORY_ANTHROPIC_URL || undefined, maxRetries: 1, timeout: 120_000 });
 
 async function complete(provider: Provider, model: string, apiKey: string, system: string, turns: Turn[]): Promise<string> {
   if (provider === "anthropic") {
@@ -104,7 +105,7 @@ async function complete(provider: Provider, model: string, apiKey: string, syste
   }
   // OpenAI and OpenRouter (the free model) speak the same chat completions API.
   const url = provider === "openai" ? `${OPENAI_URL()}/chat/completions` : `${OPENROUTER_URL()}/chat/completions`;
-  const headers: Record<string, string> = { authorization: `Bearer ${apiKey}`, ...(provider === "free" ? { "X-Title": "xgmem" } : {}) };
+  const headers: Record<string, string> = { authorization: `Bearer ${apiKey}`, ...(provider === "free" ? { "X-Title": "FlashMemory" } : {}) };
   const data = await postJson(provider, url, headers, { model, messages: [{ role: "system", content: system }, ...turns] }, apiKey);
   return String(data?.choices?.[0]?.message?.content ?? "").trim();
 }
@@ -168,7 +169,7 @@ function takeFreeTurn(userId: string) {
 /** For tests. */
 export const resetFreeUse = () => freeUse.clear();
 
-const SYSTEM = `You are the xgmem Playground assistant. xgmem is the user's long-term memory: notes, decisions, facts about clients, people and work, saved by their AI assistants and imported documents.
+const SYSTEM = `You are the FlashMemory Playground assistant. FlashMemory is the user's long-term memory: notes, decisions, facts about clients, people and work, saved by their AI assistants and imported documents.
 
 Answer the user's question from the memories below. Cite the memories you use like [1] or [2]. If the memories do not contain the answer, say so plainly instead of guessing; you may add general knowledge only if you label it as such. When facts have a status, trust "current" over "replaced"; when sources conflict, say so.
 

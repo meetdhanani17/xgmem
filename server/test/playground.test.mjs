@@ -35,13 +35,13 @@ const mock = createServer((req, res) => {
 await new Promise((r) => mock.listen(0, "127.0.0.1", r));
 mock.unref();
 const M = `http://127.0.0.1:${mock.address().port}`;
-process.env.XGMEM_OPENAI_URL = `${M}/openai`;
-process.env.XGMEM_GEMINI_URL = `${M}/gemini`;
-process.env.XGMEM_ANTHROPIC_URL = `${M}/anthropic`;
-process.env.XGMEM_LLM_URL = `${M}/free`;
+process.env.FLASHMEMORY_OPENAI_URL = `${M}/openai`;
+process.env.FLASHMEMORY_GEMINI_URL = `${M}/gemini`;
+process.env.FLASHMEMORY_ANTHROPIC_URL = `${M}/anthropic`;
+process.env.FLASHMEMORY_LLM_URL = `${M}/free`;
 process.env.OPENROUTER_API_KEY = "sk-or-server-key-for-tests";
-process.env.XGMEM_PLAYGROUND_MODEL = "free/model:free";
-process.env.XGMEM_PLAYGROUND_FREE_PER_HOUR = "3";
+process.env.FLASHMEMORY_PLAYGROUND_MODEL = "free/model:free";
+process.env.FLASHMEMORY_PLAYGROUND_FREE_PER_HOUR = "3";
 
 const require = createRequire(import.meta.url);
 require("reflect-metadata");

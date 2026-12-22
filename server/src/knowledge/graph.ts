@@ -1,3 +1,4 @@
+import "../env"; // old XGMEM_* setting names still work
 import { FalkorDB, type Graph } from "falkordb";
 import type { PoolClient } from "pg";
 import { engineAvailable } from "./engine";
@@ -5,9 +6,9 @@ import { engineAvailable } from "./engine";
 // FalkorDB access: the graph-serving projection of the knowledge layer. One graph per memory
 // space (partition), named by the server from the space id. The routing registry lives in Postgres
 // (kg_partitions), so a space can later be placed on another FalkorDB endpoint without the callers
-// knowing. Off unless XGMEM_FALKORDB_URL is set and the knowledge engine (engine.ts) is installed.
+// knowing. Off unless FLASHMEMORY_FALKORDB_URL is set and the knowledge engine (engine.ts) is installed.
 
-export const graphEnabled = () => Boolean(process.env.XGMEM_FALKORDB_URL) && engineAvailable();
+export const graphEnabled = () => Boolean(process.env.FLASHMEMORY_FALKORDB_URL) && engineAvailable();
 
 /** The embedding dimension (bge-small-en-v1.5). The vector index must match the model exactly. */
 export const EMBED_DIM = 384;
@@ -22,8 +23,8 @@ export function graphNameFor(spaceId: string): string {
 let client: Promise<FalkorDB> | undefined;
 
 function connect(): Promise<FalkorDB> {
-  if (!graphEnabled()) throw new Error("Knowledge graph is not configured (XGMEM_FALKORDB_URL)");
-  return (client ??= FalkorDB.connect({ url: process.env.XGMEM_FALKORDB_URL }).catch((e) => {
+  if (!graphEnabled()) throw new Error("Knowledge graph is not configured (FLASHMEMORY_FALKORDB_URL)");
+  return (client ??= FalkorDB.connect({ url: process.env.FLASHMEMORY_FALKORDB_URL }).catch((e) => {
     client = undefined; // retry on the next call
     throw e;
   }));

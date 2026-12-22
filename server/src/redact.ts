@@ -11,7 +11,7 @@ const RULES: [string, RegExp][] = [
   ["openai-key", /\bsk-(?:proj-)?[A-Za-z0-9_-]{20,}/g],
   ["stripe-key", /\b(?:sk|rk|pk)_(?:live|test)_[A-Za-z0-9]{16,}/g],
   ["google-api-key", /\bAIza[0-9A-Za-z_-]{35}\b/g],
-  ["xgmem-token", /\bxg[msi]_[A-Za-z0-9_-]{40,}/g],
+  ["flashmemory-token", /\b(?:fm|xg)[msicaor]_[A-Za-z0-9_-]{20,}/g], // FlashMemory tokens, and xg… ones from before the rename
   ["jwt", /\beyJ[A-Za-z0-9_-]{8,}\.eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}/g],
   ["bearer-token", /(?<=\bBearer\s+)[A-Za-z0-9._~+/-]{20,}=*/g],
   ["url-credentials", /(?<=:\/\/[^\s:/@]+:)[^\s@/]+(?=@)/g],

@@ -20,8 +20,8 @@ const mock = createServer((req, res) => {
 await new Promise((r) => mock.listen(0, "127.0.0.1", r));
 mock.unref(); // never keeps the test process alive
 process.env.OPENROUTER_API_KEY = "test-key";
-process.env.XGMEM_LLM_URL = `http://127.0.0.1:${mock.address().port}`;
-process.env.XGMEM_EXTRACT_MODEL = "test/model";
+process.env.FLASHMEMORY_LLM_URL = `http://127.0.0.1:${mock.address().port}`;
+process.env.FLASHMEMORY_EXTRACT_MODEL = "test/model";
 
 const require = createRequire(import.meta.url);
 require("reflect-metadata");
@@ -183,7 +183,7 @@ test("server", { skip: !process.env.DATABASE_URL && "DATABASE_URL not set" }, as
   await t.test("saving from an unregistered repo says so", async () => {
     const r = await carol("POST", "/v1/memories", { repo: `git@github.com:acme/unknown-${run}.git`, title: "Stray", content: "Saved from a repo with no project." });
     assert.equal(r.body.space, "personal");
-    assert.match(r.body.notice, /not linked to any xgmem workspace/);
+    assert.match(r.body.notice, /not linked to any FlashMemory workspace/);
   });
 
   await t.test("non-members of the project never see it", async () => {
@@ -260,9 +260,9 @@ test("server", { skip: !process.env.DATABASE_URL && "DATABASE_URL not set" }, as
       return JSON.parse(json);
     };
     const init = await rpc(1, "initialize", { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "test", version: "0" } });
-    assert.equal(init.result.serverInfo.name, "xgmem");
+    assert.equal(init.result.serverInfo.name, "flashmemory");
     const tools = await rpc(2, "tools/list", {});
-    const knowledgeTools = process.env.XGMEM_FALKORDB_URL ? ["ingest_document", "knowledge_history", "search_knowledge"] : [];
+    const knowledgeTools = process.env.FLASHMEMORY_FALKORDB_URL ? ["ingest_document", "knowledge_history", "search_knowledge"] : [];
     assert.deepEqual(
       tools.result.tools.map((x) => x.name).sort(),
       ["create_project", "create_workspace", "forget_memory", "get_memory", "list_memory_spaces", "save_memory", "search_memory", "update_memory", ...knowledgeTools].sort()
@@ -289,7 +289,7 @@ test("server", { skip: !process.env.DATABASE_URL && "DATABASE_URL not set" }, as
       content: "Client X reels: logo sting in the first 2 seconds, brand red #E63946 for captions, no music with lyrics." });
     assert.equal(xFact.body.space, "personal");
     assert.equal(xFact.body.applies_to, "this_workspace");
-    assert.match(xFact.body.notice, /not linked to any xgmem workspace/);
+    assert.match(xFact.body.notice, /not linked to any FlashMemory workspace/);
     const tip = await alice("POST", "/v1/memories", { repo: xRepo, applies_to: "everywhere", title: "Caption timing technique",
       content: "Sync caption pop-ins two frames before the spoken word so they feel on time." });
     assert.equal(tip.body.applies_to, "everywhere");
@@ -447,14 +447,14 @@ test("server", { skip: !process.env.DATABASE_URL && "DATABASE_URL not set" }, as
   });
 
   await t.test("sign-up and forgot password: confirm by email, own workspace, no account probing", async () => {
-    // Without XGMEM_SMTP_URL the email goes to the log; read the link from there.
+    // Without FLASHMEMORY_SMTP_URL the email goes to the log; read the link from there.
     const mailed = async (body, path = "/v1/auth/signup") => {
       const logged = [];
       const log = console.log;
       console.log = (m) => logged.push(String(m));
       try {
         const r = await anon("POST", path, body);
-        return { status: r.status, link: logged.join("\n").match(/\/invite\/(xgi_\S+)/)?.[1], text: logged.join("\n") };
+        return { status: r.status, link: logged.join("\n").match(/\/invite\/(fmi_\S+)/)?.[1], text: logged.join("\n") };
       } finally {
         console.log = log;
       }
@@ -477,7 +477,7 @@ test("server", { skip: !process.env.DATABASE_URL && "DATABASE_URL not set" }, as
     // Signing up with a taken email answers the same, and mails a password-reset link instead.
     const again = await mailed({ email: gina });
     assert.equal(again.status, 202);
-    assert.match(again.text, /already have an xgmem account/);
+    assert.match(again.text, /already have an FlashMemory account/);
     assert.equal((await anon("GET", `/v1/auth/invite/${again.link}`)).body.active, true);
     assert.equal((await anon("POST", "/v1/auth/invite", { token: again.link, password: "gina-password-2" })).status, 200);
     assert.equal((await login(gina, "gina-password-2")).status, 200);
@@ -487,7 +487,7 @@ test("server", { skip: !process.env.DATABASE_URL && "DATABASE_URL not set" }, as
     assert.equal((await mailed({ email: gina }, "/v1/auth/forgot")).status, 429); // the limit covers forgot password too
 
     // Forgot password works with sign-up turned off, and says the same for unknown addresses.
-    process.env.XGMEM_ALLOW_SIGNUP = "false";
+    process.env.FLASHMEMORY_ALLOW_SIGNUP = "false";
     try {
       assert.equal((await anon("GET", "/v1/auth/options")).body.signup, false);
       assert.equal((await anon("POST", "/v1/auth/signup", { email: `hank-${run}@solo.test` })).status, 403);
@@ -503,7 +503,7 @@ test("server", { skip: !process.env.DATABASE_URL && "DATABASE_URL not set" }, as
       assert.equal((await login(frankEmail, "third-password")).status, 401);
       assert.equal((await login(frankEmail, "fourth-password")).status, 200);
     } finally {
-      delete process.env.XGMEM_ALLOW_SIGNUP;
+      delete process.env.FLASHMEMORY_ALLOW_SIGNUP;
     }
   });
 
@@ -617,7 +617,7 @@ test("server", { skip: !process.env.DATABASE_URL && "DATABASE_URL not set" }, as
   });
 
   await t.test("confident extractions skip the inbox when auto-approve is set", async () => {
-    process.env.XGMEM_AUTO_APPROVE_CONFIDENCE = "0.85";
+    process.env.FLASHMEMORY_AUTO_APPROVE_CONFIDENCE = "0.85";
     try {
       const sessionId = `auto-${run}`;
       await carol("POST", "/v1/capture", { sessionId, agent: "claude-code", repo, content: "USER: retries?\nASSISTANT: 3 with backoff", end: true });
@@ -634,7 +634,7 @@ test("server", { skip: !process.env.DATABASE_URL && "DATABASE_URL not set" }, as
       const found = await carol("GET", `/v1/memories/search?q=${encodeURIComponent("payment retries backoff")}&repo=${encodeURIComponent(repo)}`);
       assert.equal(found.body[0].title, "Payment retries use exponential backoff"); // active: searchable now
     } finally {
-      delete process.env.XGMEM_AUTO_APPROVE_CONFIDENCE;
+      delete process.env.FLASHMEMORY_AUTO_APPROVE_CONFIDENCE;
     }
   });
 
@@ -675,7 +675,7 @@ test("server", { skip: !process.env.DATABASE_URL && "DATABASE_URL not set" }, as
     assert.equal((await state()).status, "done");
 
     // Per-minute budget: with 1 call a minute, a second due session waits for the next minute.
-    process.env.XGMEM_EXTRACT_PER_MINUTE = "1";
+    process.env.FLASHMEMORY_EXTRACT_PER_MINUTE = "1";
     try {
       resetRateLimit();
       for (const k of ["a", "b"]) await carol("POST", "/v1/capture", { sessionId: `pm-${k}-${run}`, agent: "codex", repo, content: "USER: hi\nASSISTANT: hello", end: true });
@@ -683,7 +683,7 @@ test("server", { skip: !process.env.DATABASE_URL && "DATABASE_URL not set" }, as
       while (await runOnce()) {}
       assert.equal(llm.requests.length - before, 1);
     } finally {
-      delete process.env.XGMEM_EXTRACT_PER_MINUTE;
+      delete process.env.FLASHMEMORY_EXTRACT_PER_MINUTE;
       resetRateLimit();
       while (await runOnce()) {}
     }

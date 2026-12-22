@@ -23,9 +23,9 @@ export default async function ConsentPage({ searchParams }: { searchParams: Prom
   return (
     <div className="auth">
       <div className="card">
-        <h1>Connect {app.client} to xgmem?</h1>
+        <h1>Connect {app.client} to FlashMemory?</h1>
         <p>
-          <strong>{app.client}</strong> wants to use your xgmem memory as <strong>{me.email}</strong> in <strong>{me.organization}</strong>.
+          <strong>{app.client}</strong> wants to use your FlashMemory memory as <strong>{me.email}</strong> in <strong>{me.organization}</strong>.
         </p>
         <p className="muted small">
           It will be able to search, save, update and delete memories you can access, through the same tools your coding agents use. You can

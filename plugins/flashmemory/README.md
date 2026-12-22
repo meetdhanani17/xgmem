@@ -1,10 +1,10 @@
-# xgmem for coding agents
+# FlashMemory for coding agents
 
 Shared memory for Claude Code, Codex, Cursor and Grok Build. In Claude Code: MCP tools (`search_memory`, `save_memory`, …), a command, and hooks.
 
 | Command | Does |
 |---|---|
-| `/xgmem:remember [text]` | saves `text` as a memory; with no text, saves the most useful things learned in the conversation (up to 3, updating duplicates) |
+| `/flashmemory:remember [text]` | saves `text` as a memory; with no text, saves the most useful things learned in the conversation (up to 3, updating duplicates) |
 
 | Hook | Does |
 |---|---|
@@ -20,19 +20,19 @@ Shared memory for Claude Code, Codex, Cursor and Grok Build. In Claude Code: MCP
 
    ```
    /plugin marketplace add meetdhanani17/xgmem
-   /plugin install xgmem@xgmem
+   /plugin install flashmemory@flashmemory
    ```
 
 3. Paste the token when asked. Leave the server URL as `https://api.xgmem.meetdhanani.com`
    unless you run your own server (see `server/` in this repo).
-4. Restart Claude Code, then check `/mcp` shows `xgmem` connected.
+4. Restart Claude Code, then check `/mcp` shows `flashmemory` connected.
 
 5. Paste the [setup prompt](#setup-prompt) below into the agent, once per project.
 
 **Requirements:** the hooks run with `node` from your `PATH` (Node 18 or newer). Without it the MCP
 tools still work, but memory isn't loaded at session start and turns aren't captured.
 
-**Permissions:** Claude asks before its first use of each xgmem tool. Choose "don't ask again" for
+**Permissions:** Claude asks before its first use of each FlashMemory tool. Choose "don't ask again" for
 `search_memory` and `save_memory` so recall and saving stay quiet.
 
 **Privacy:** text inside `<private>…</private>` in a prompt is replaced with `[private]` before it
@@ -40,15 +40,15 @@ leaves your machine. Secrets the server recognises (keys, tokens, passwords) are
 storage.
 
 If the token is revoked or wrong, a notice appears at session start. Otherwise every hook fails
-silently and never blocks Claude. Outside the plugin, `XGMEM_URL` / `XGMEM_TOKEN` work too.
+silently and never blocks Claude. Outside the plugin, `FLASHMEMORY_URL` / `FLASHMEMORY_TOKEN` work too.
 
 ## Setup prompt
 
 The plugin loads a few memories at session start and with each prompt, but those are short
 excerpts. To make the agent search before every task, save what it learns and keep memories in
 line with the code, add memory rules to the project. Open the agent in the project (Claude Code,
-Codex, Cursor or Grok Build, after installing xgmem for it) and paste this once. It registers the
-repo as an xgmem project, adds the rules and saves the first memories. It's safe to paste again,
+Codex, Cursor or Grok Build, after installing FlashMemory for it) and paste this once. It registers the
+repo as an FlashMemory project, adds the rules and saves the first memories. It's safe to paste again,
 because steps that are already done get skipped.
 
 The dashboard has ready-made prompts too. Each new API token (API tokens page) comes with a version
@@ -58,29 +58,29 @@ VS Code, other MCP clients) that connects with sign-in (OAuth) instead of a toke
 steps and instructions for ChatGPT, Claude.ai and grok.com.
 
 ```md
-Set up xgmem (team memory over MCP) for this project. Skip any step that's already done, and don't ask me questions unless a step fails.
+Set up FlashMemory (team memory over MCP) for this project. Skip any step that's already done, and don't ask me questions unless a step fails.
 
-1. Add the text between BEGIN and END to the rules file for your tool (create it if missing; if an older xgmem section is there, replace it instead of adding a second one):
+1. Add the text between BEGIN and END to the rules file for your tool (create it if missing; if an older FlashMemory section is there, replace it instead of adding a second one):
    - Claude Code: CLAUDE.md at the repo root
    - Codex: AGENTS.md at the repo root
-   - Cursor / Grok Build: .cursor/rules/xgmem.mdc, starting with the frontmatter `---` / `alwaysApply: true` / `---`
-2. If the xgmem tools (search_memory, save_memory) aren't available in this session, tell me how to connect them and stop:
-   - Claude Code: run `/plugin marketplace add meetdhanani17/xgmem` and `/plugin install xgmem@xgmem`, paste the API token from https://app.xgmem.meetdhanani.com (Tokens page), restart Claude Code and check `/mcp` shows xgmem connected. If the plugin is installed but `/mcp` shows it failing, the token is probably wrong: update it in `/plugin`.
-   - Codex, Cursor, Grok Build: in a clone of https://github.com/meetdhanani17/xgmem run `XGMEM_TOKEN=xgm_… node plugins/xgmem/scripts/setup.mjs all`, then restart the agent (Codex: approve the xgmem hooks in `/hooks`).
+   - Cursor / Grok Build: .cursor/rules/flashmemory.mdc, starting with the frontmatter `---` / `alwaysApply: true` / `---`
+2. If the FlashMemory tools (search_memory, save_memory) aren't available in this session, tell me how to connect them and stop:
+   - Claude Code: run `/plugin marketplace add meetdhanani17/xgmem` and `/plugin install flashmemory@flashmemory`, paste the API token from https://app.xgmem.meetdhanani.com (Tokens page), restart Claude Code and check `/mcp` shows FlashMemory connected. If the plugin is installed but `/mcp` shows it failing, the token is probably wrong: update it in `/plugin`.
+   - Codex, Cursor, Grok Build: in a clone of https://github.com/meetdhanani17/xgmem run `FLASHMEMORY_TOKEN=fmm_… node plugins/flashmemory/scripts/setup.mjs all`, then restart the agent (Codex: approve the FlashMemory hooks in `/hooks`).
    Tell me there's no need to paste this prompt again: the rules from step 1 make the next session finish the setup by itself.
 3. Find where this project's memory lives. Run `git remote get-url origin`.
    - If it prints a remote, call search_memory with query "architecture overview" and `repo` set to that remote. If the result says the repository is not registered, call create_workspace with `name` = the repo name and `repo` = the remote.
-   - If this folder isn't a git repo, and `.xgmem-project` doesn't exist, call create_workspace with a short name for the folder's work and write that name as the only line of `.xgmem-project`. Use `project` instead of `repo` from then on.
+   - If this folder isn't a git repo, and `.flashmemory-project` doesn't exist, call create_workspace with a short name for the folder's work and write that name as the only line of `.flashmemory-project`. Use `project` instead of `repo` from then on.
    - If create_workspace fails because I'm not an org owner or admin, tell me to ask an admin to add the repository on the dashboard under Workspaces, and stop. Don't save project facts to my personal space.
 4. If step 3's search returned no project memories (none labelled `workspace:…`), explore the repo and save 10-15 memories with save_memory covering architecture, main flows, config and gotchas: one topic each, concrete content (file paths, function names, values, the reason behind decisions), `origin` REPOSITORY_VERIFIED, and `repo` (or `project`) set. Before each save, search_memory for its topic; if a memory already covers it, update_memory that one instead.
 5. Finish with one line: what you set up and how many memories you saved.
 
 BEGIN
-## Memory (xgmem)
+## Memory (FlashMemory)
 
-xgmem is this team's shared memory, reached through the xgmem MCP tools. In every call pass `repo` = the output of `git remote get-url origin` (the session-start message names it), or `project` = the first line of `.xgmem-project` in folders without git.
+FlashMemory is this team's shared memory, reached through the FlashMemory MCP tools. In every call pass `repo` = the output of `git remote get-url origin` (the session-start message names it), or `project` = the first line of `.flashmemory-project` in folders without git.
 
-If this project has no memories yet (search_memory says "No memories found" for a broad query like "architecture overview", or that the repository is not registered), before your first task: register it with create_workspace if needed, then explore the repo and save 10-15 memories covering architecture, main flows, config and gotchas. If the xgmem tools aren't available, skip this and tell me.
+If this project has no memories yet (search_memory says "No memories found" for a broad query like "architecture overview", or that the repository is not registered), before your first task: register it with create_workspace if needed, then explore the repo and save 10-15 memories covering architecture, main flows, config and gotchas. If the FlashMemory tools aren't available, skip this and tell me.
 
 Before reading code to answer a question or start a task:
 
@@ -103,8 +103,8 @@ END
 
 ## Work without a git repo
 
-For a folder that isn't a git repo (a video, design or writing project), put the xgmem project name
-in a file called `.xgmem-project` in that folder. The hooks then load that project's memory, and
+For a folder that isn't a git repo (a video, design or writing project), put the FlashMemory project name
+in a file called `.flashmemory-project` in that folder. The hooks then load that project's memory, and
 the agent passes it as `project`. An agent can create the project itself with the `create_workspace`
 tool (org owners/admins).
 
@@ -113,20 +113,20 @@ tool (org owners/admins).
 One command per machine adds the MCP server and the hooks at user level (all projects). Needs Node 18+.
 
 ```sh
-git clone https://github.com/meetdhanani17/xgmem && cd xgmem/plugins/xgmem
-XGMEM_TOKEN=xgm_… node scripts/setup.mjs all      # or: codex | cursor
+git clone https://github.com/meetdhanani17/xgmem && cd flashmemory/plugins/flashmemory
+FLASHMEMORY_TOKEN=fmm_… node scripts/setup.mjs all      # or: codex | cursor
 ```
 
 It checks the token, stores it in `~/.xgmem/agent.json` (mode 600), copies the hook to
-`~/.xgmem/hook.mjs`, and merges xgmem's entries into the files below. Your other servers and hooks
-are kept, a `.bak` of each changed file is written, and running it again replaces xgmem's entries.
+`~/.xgmem/hook.mjs`, and merges FlashMemory's entries into the files below. Your other servers and hooks
+are kept, a `.bak` of each changed file is written, and running it again replaces FlashMemory's entries.
 `--server URL` points at your own server; `--uninstall` removes everything it added.
 
 | Agent | MCP server | Hooks | After setup |
 |---|---|---|---|
-| Codex (CLI, IDE, app) | `~/.codex/config.toml` | `~/.codex/hooks.json`: SessionStart, UserPromptSubmit, Stop (async), SessionEnd | run `codex`, approve the xgmem hooks in `/hooks` |
+| Codex (CLI, IDE, app) | `~/.codex/config.toml` | `~/.codex/hooks.json`: SessionStart, UserPromptSubmit, Stop (async), SessionEnd | run `codex`, approve the FlashMemory hooks in `/hooks` |
 | Cursor, Grok Build agents window | `~/.cursor/mcp.json` | `~/.cursor/hooks.json`: sessionStart, beforeSubmitPrompt, afterAgentResponse, sessionEnd | restart / reload window |
-| Grok Build terminal (`grok`) | `grok mcp add xgmem --url https://api.xgmem.meetdhanani.com/mcp` with the `Authorization: Bearer …` header, or a project `.cursor/mcp.json` | not set up yet | |
+| Grok Build terminal (`grok`) | `grok mcp add FlashMemory --url https://api.xgmem.meetdhanani.com/mcp` with the `Authorization: Bearer …` header, or a project `.cursor/mcp.json` | not set up yet | |
 
 What each agent gets:
 
@@ -145,6 +145,6 @@ through the tools only.
 Test a hook by hand:
 
 ```sh
-echo '{"session_id":"t1","cwd":"."}' | XGMEM_URL=http://localhost:3000 XGMEM_TOKEN=xgm_… node scripts/hook.mjs start
-echo '{"conversation_id":"t1","workspace_roots":["."]}' | XGMEM_TOKEN=xgm_… node scripts/hook.mjs --agent cursor start
+echo '{"session_id":"t1","cwd":"."}' | FLASHMEMORY_URL=http://localhost:3000 FLASHMEMORY_TOKEN=fmm_… node scripts/hook.mjs start
+echo '{"conversation_id":"t1","workspace_roots":["."]}' | FLASHMEMORY_TOKEN=fmm_… node scripts/hook.mjs --agent cursor start
 ```

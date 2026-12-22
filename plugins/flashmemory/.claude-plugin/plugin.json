@@ -1,6 +1,6 @@
 {
-  "name": "xgmem",
-  "version": "0.3.0",
+  "name": "flashmemory",
+  "version": "0.4.0",
   "description": "Shared memory for Claude Code: MCP tools to recall and save memories, plus hooks that load context at session start and send turns to the server for memory extraction.",
   "author": { "name": "Meet Dhanani", "email": "meetdhanani33@gmail.com" },
   "homepage": "https://app.xgmem.meetdhanani.com",
@@ -9,15 +9,15 @@
   "keywords": ["memory", "mcp", "context", "team"],
   "userConfig": {
     "api_token": {
-      "title": "xgmem API token",
+      "title": "FlashMemory API token",
       "description": "Personal API token from https://app.xgmem.meetdhanani.com (Tokens page)",
       "type": "string",
       "sensitive": true,
       "required": true
     },
     "server_url": {
-      "title": "xgmem server URL",
-      "description": "Leave as is for the hosted service. Change it only if you run your own xgmem server.",
+      "title": "FlashMemory server URL",
+      "description": "Leave as is for the hosted service. Change it only if you run your own FlashMemory server.",
       "type": "string",
       "default": "https://api.xgmem.meetdhanani.com"
     }

@@ -210,7 +210,7 @@ class McpController {
   @Post()
   @UseGuards(AuthGuard)
   async post(@Caller() c: Ctx, @Req() req: Request, @Res() res: Response) {
-    const server = mcpServer(c, req.header("x-xgmem-agent") ?? undefined);
+    const server = mcpServer(c, req.header("x-flashmemory-agent") ?? req.header("x-xgmem-agent") ?? undefined); // x-xgmem-agent: older plugins
     const transport = new NodeStreamableHTTPServerTransport({ sessionIdGenerator: undefined });
     res.on("close", () => void Promise.allSettled([transport.close(), server.close()]));
     await server.connect(transport);

@@ -1,3 +1,4 @@
+import "./env"; // old XGMEM_* setting names still work
 // OAuth 2.1 authorization server for MCP clients (MCP authorization spec): ChatGPT, grok.com,
 // Claude.ai and others that can't take a pasted API token.
 //   discovery   GET  /.well-known/oauth-protected-resource[/mcp], /.well-known/oauth-authorization-server
@@ -19,19 +20,19 @@ const REFRESH_TTL_DAYS = 30; // refresh tokens rotate on every use
 const REQUEST_TTL_MIN = 10; // from /authorize to the code being redeemed
 export const SCOPE = "memory";
 
-/** XGMEM_PUBLIC_URL as an origin. A value without a scheme ("api.example.com") gets https://, since
+/** FLASHMEMORY_PUBLIC_URL as an origin. A value without a scheme ("api.example.com") gets https://, since
  *  MCP clients reject discovery metadata whose resource / issuer isn't an absolute URL. */
 const PUBLIC_URL = (() => {
-  const raw = process.env.XGMEM_PUBLIC_URL?.trim();
+  const raw = process.env.FLASHMEMORY_PUBLIC_URL?.trim();
   if (!raw) return null;
   const url = new URL(/^https?:\/\//i.test(raw) ? raw : `https://${raw}`);
-  const web = process.env.XGMEM_WEB_URL ? new URL(process.env.XGMEM_WEB_URL).host : null;
+  const web = process.env.FLASHMEMORY_WEB_URL ? new URL(process.env.FLASHMEMORY_WEB_URL).host : null;
   if (url.host === web)
-    console.warn(`XGMEM_PUBLIC_URL (${url.host}) is the dashboard's address; it must be this API's public address`);
+    console.warn(`FLASHMEMORY_PUBLIC_URL (${url.host}) is the dashboard's address; it must be this API's public address`);
   return `${url.origin}${url.pathname.replace(/\/+$/, "")}`;
 })();
 
-/** This API's public origin, e.g. https://api.xgmem.meetdhanani.com. Set XGMEM_PUBLIC_URL behind a proxy. */
+/** This API's public origin, e.g. https://api.xgmem.meetdhanani.com. Set FLASHMEMORY_PUBLIC_URL behind a proxy. */
 export function issuer(req: Request) {
   if (PUBLIC_URL) return PUBLIC_URL;
   const proto = (req.header("x-forwarded-proto") ?? req.protocol).split(",")[0].trim();
@@ -52,7 +53,7 @@ export const protectedResource = (req: Request) => ({
   authorization_servers: [issuer(req)],
   bearer_methods_supported: ["header"],
   scopes_supported: [SCOPE],
-  resource_name: "xgmem memory",
+  resource_name: "FlashMemory memory",
 });
 
 export const authorizationServer = (req: Request) => {
@@ -97,7 +98,7 @@ export async function register(body: unknown) {
   if (!r.success) throw new OAuthError("invalid_client_metadata", r.error.issues.map((i) => i.message).join("; "));
   const a = r.data;
   // ponytail: registrations are open (the spec expects that) and never expire; prune unused ones if this table grows.
-  const clientId = `xgc_${randomBytes(16).toString("base64url")}`;
+  const clientId = `fmc_${randomBytes(16).toString("base64url")}`;
   const secret = a.token_endpoint_auth_method === "none" ? null : `xgcs_${randomBytes(32).toString("base64url")}`;
   const name = a.client_name ?? new URL(a.redirect_uris[0]).hostname;
   await pool.query("INSERT INTO oauth_clients (id, secret_hash, name, redirect_uris) VALUES ($1, $2, $3, $4)", [clientId, secret && hash(secret), name, a.redirect_uris]);
@@ -172,7 +173,7 @@ export async function decide(ctx: Ctx, id: string, approve: boolean) {
     u.searchParams.set("error", "access_denied");
     return { redirect: u.toString() };
   }
-  const code = `xga_${randomBytes(32).toString("base64url")}`;
+  const code = `fma_${randomBytes(32).toString("base64url")}`;
   await tx(async (c) => {
     const upd = await c.query(
       `UPDATE oauth_requests SET code_hash = $2, organization_id = $3, user_id = $4, expires_at = now() + make_interval(mins => $5)
@@ -212,8 +213,8 @@ async function client(req: Request, body: Record<string, string | undefined>) {
 }
 
 async function issuePair(c: import("pg").PoolClient, orgId: string, userId: string, clientId: string) {
-  const access = `xgo_${randomBytes(32).toString("base64url")}`;
-  const refresh = `xgr_${randomBytes(32).toString("base64url")}`;
+  const access = `fmo_${randomBytes(32).toString("base64url")}`;
+  const refresh = `fmr_${randomBytes(32).toString("base64url")}`;
   await c.query(
     `INSERT INTO api_tokens (organization_id, user_id, token_hash, name, kind, client_id, expires_at) VALUES
        ($1, $2, $3, 'oauth', 'oauth', $5, now() + make_interval(secs => $6)),

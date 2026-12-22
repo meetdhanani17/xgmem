@@ -1,3 +1,4 @@
+import "./env"; // old XGMEM_* setting names still work
 import "reflect-metadata";
 import { bootstrap, issueToken } from "./admin";
 import { createApp } from "./app";
@@ -11,20 +12,20 @@ import { webLink } from "./mail";
 
 const inviteLink = (token: string) => webLink(`/invite/${token}`);
 
-/** First boot only: when the database has no organization yet and XGMEM_ORG / XGMEM_ADMIN_EMAIL
+/** First boot only: when the database has no organization yet and FLASHMEMORY_ORG / FLASHMEMORY_ADMIN_EMAIL
  * are set, create them and print the admin's token once. */
 async function firstBoot() {
-  const org = process.env.XGMEM_ORG;
-  const email = process.env.XGMEM_ADMIN_EMAIL;
+  const org = process.env.FLASHMEMORY_ORG;
+  const email = process.env.FLASHMEMORY_ADMIN_EMAIL;
   // ponytail: check-then-create; run one instance on first boot (a second would create a second org).
   if ((await pool.query("SELECT 1 FROM organizations LIMIT 1")).rows.length) return ownerInvites();
   if (!org || !email) return;
-  const r = await bootstrap(org, email, process.env.XGMEM_ADMIN_NAME || undefined);
+  const r = await bootstrap(org, email, process.env.FLASHMEMORY_ADMIN_NAME || undefined);
   console.log(
     [
       "",
       "=================================================================",
-      ` xgmem first boot: created "${org}" with admin ${email}`,
+      ` FlashMemory first boot: created "${org}" with admin ${email}`,
       "",
       " Open this link to set your password and sign in (valid 7 days, works once):",
       ` ${inviteLink(r.invite)}`,
@@ -65,7 +66,7 @@ async function main() {
   const app = await createApp();
   const port = Number(process.env.PORT ?? 3000);
   await app.listen(port, process.env.HOST ?? "0.0.0.0");
-  console.log(`xgmem-server listening on :${port}`);
+  console.log(`flashmemory-server listening on :${port}`);
   startWorker();
   startKnowledgeWorker();
   startDocumentWorker();

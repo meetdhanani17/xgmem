@@ -11,7 +11,7 @@ export default async function PlaygroundPage() {
     <>
       <h1>Playground</h1>
       <p className="muted">
-        Ask questions about your memories with the AI model of your choice. For each question xgmem finds the memories and facts that match and gives
+        Ask questions about your memories with the AI model of your choice. For each question FlashMemory finds the memories and facts that match and gives
         them to the model, which answers and cites them.
       </p>
       <Playground options={options} places={places} />

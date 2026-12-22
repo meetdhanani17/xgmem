@@ -9,7 +9,7 @@ export default async function LoginPage({ searchParams }: { searchParams: Promis
   return (
     <div className="auth split">
       <div className="card">
-        <h1>Sign in to xgmem</h1>
+        <h1>Sign in to FlashMemory</h1>
         {expired && <p className="msg error">Your session ended. Sign in again.</p>}
         <Form action={login}>
           <div className="stack">
