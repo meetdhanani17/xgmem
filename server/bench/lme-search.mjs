@@ -21,7 +21,7 @@ if (!dataFile || !outFile) throw new Error("usage: node bench/lme-search.mjs <da
 
 const require = createRequire(import.meta.url);
 const { pool } = require("../dist/db.js");
-const mem = require("../dist/memories.js");
+const { recall } = require("../dist/recall.js"); // what the API and MCP return; without a graph, memory search alone
 const { warmModel } = require("../dist/embed.js");
 
 // LME_SAMPLE=<n>: a sample stratified by question type (as longmemeval.mjs), for slow variants.
@@ -89,7 +89,7 @@ for (const [i, q] of questions.entries()) {
   // One search for 30: its first 10 are what the default search (limit 10) returns, since the limit
   // only cuts the ranked list (checked: identical on all 470 scored questions).
   const t0 = performance.now();
-  const wide = await mem.search(ctx, { ...args, limit: 30 });
+  const { hits: wide } = await recall(ctx, { ...args, limit: 30 });
   const searchMs = performance.now() - t0;
   const hits = wide.slice(0, 10);
   const abs = q.question_id.endsWith("_abs");

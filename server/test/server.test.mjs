@@ -265,7 +265,7 @@ test("server", { skip: !process.env.DATABASE_URL && "DATABASE_URL not set" }, as
     const knowledgeTools = process.env.FLASHMEMORY_FALKORDB_URL ? ["ingest_document", "knowledge_history", "search_knowledge"] : [];
     assert.deepEqual(
       tools.result.tools.map((x) => x.name).sort(),
-      ["create_project", "create_workspace", "forget_memory", "get_memory", "list_memory_spaces", "save_memory", "search_memory", "update_memory", ...knowledgeTools].sort()
+      ["create_project", "create_workspace", "find_duplicates", "forget_memory", "get_memory", "list_memory_spaces", "merge_duplicates", "save_memory", "search_memory", "update_memory", ...knowledgeTools].sort()
     );
     const s = await rpc(3, "tools/call", { name: "save_memory", arguments: { repo, title: "MCP note", content: "Saved over MCP via Streamable HTTP." } });
     assert.ok(!s.result.isError, JSON.stringify(s));

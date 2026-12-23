@@ -13,7 +13,7 @@ What to save: $ARGUMENTS
    - If nothing is given, choose the most useful non-obvious things learned in this conversation: decisions and why, gotchas, conventions, where things live, how a flow works. Skip anything obvious from reading a single file, and anything that only matters to this conversation. Set `origin` to `REPOSITORY_VERIFIED` when you checked it against the code, else `AGENT_INFERRED`.
    - Save at most 3 memories, one topic each.
 
-2. **Check for duplicates.** Call `search_memory` with a short query about each topic. If a memory already covers it, call `update_memory` with that id instead of saving a new one.
+2. **Check for duplicates.** Call `search_memory` with a short query about each topic. If a memory already covers it, call `update_memory` with that id instead of saving a new one. (`save_memory` also updates a memory that says the same; its `action` tells you what happened.)
 
 3. **Write each memory.**
    - `title`: short and specific, e.g. "Capture hook strips <private> before sending".

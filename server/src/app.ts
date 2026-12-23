@@ -30,11 +30,13 @@ import * as admin from "./admin";
 import * as auth from "./auth";
 import { capture } from "./capture";
 import type { Ctx } from "./db";
+import * as dedupe from "./dedupe";
 import { toHttp } from "./errors";
 import { mcpServer } from "./mcp";
 import * as docs from "./documents";
 import * as mem from "./memories";
 import * as play from "./playground";
+import { context, recall } from "./recall";
 import * as kg from "./knowledge";
 import { closeGraph } from "./knowledge/graph";
 import { stopKnowledgeWorker } from "./knowledge/worker";
@@ -134,9 +136,14 @@ class MemoryController {
   @Post("memories/:id/approve") @HttpCode(200) approve(@Caller() c: Ctx, @Param("id") id: string, @Body() b: unknown) { return mem.approve(c, id, b); }
 
   // For agent plugins (hooks).
-  @Get("context") context(@Caller() c: Ctx, @Query() q: unknown) { return mem.context(c, q); }
+  @Get("context") context(@Caller() c: Ctx, @Query() q: unknown) { return context(c, q); }
   @Post("capture") @HttpCode(202) capture(@Caller() c: Ctx, @Body() b: unknown) { return capture(c, b); }
-  @Get("memories/search") search(@Caller() c: Ctx, @Query() q: Record<string, string>) { return mem.search(c, { ...q, query: q.q }); }
+  @Get("memories/search") async search(@Caller() c: Ctx, @Query() q: Record<string, string>) { return (await recall(c, { ...q, query: q.q })).hits; }
+  // Duplicates already stored: found, then merged or kept by a person (never deleted; separate undoes it).
+  @Get("memories/duplicates") dups(@Caller() c: Ctx) { return dedupe.duplicates(c); }
+  @Post("memories/duplicates/merge") @HttpCode(200) dupMerge(@Caller() c: Ctx, @Body() b: unknown) { return dedupe.merge(c, b); }
+  @Post("memories/duplicates/dismiss") @HttpCode(200) dupDismiss(@Caller() c: Ctx, @Body() b: unknown) { return dedupe.dismiss(c, b); }
+  @Post("memories/:id/separate") @HttpCode(200) dupSeparate(@Caller() c: Ctx, @Param("id") id: string) { return dedupe.separate(c, id); }
   @Get("memories/:id") get(@Caller() c: Ctx, @Param("id") id: string) { return mem.get(c, id); }
   @Put("memories/:id") update(@Caller() c: Ctx, @Param("id") id: string, @Body() b: unknown) { return mem.update(c, id, b); }
   @Delete("memories/:id") forget(@Caller() c: Ctx, @Param("id") id: string) { return mem.forget(c, id); }

@@ -1,6 +1,6 @@
 import Link from "next/link";
 import { api } from "@/lib/api";
-import { day, humanize, statusLabel, typeLabel } from "@/lib/knowledge";
+import { day, humanize, statusLabel, type Trust, trustReasons, typeLabel } from "@/lib/knowledge";
 import { spaceName } from "@/lib/spaces";
 
 type Support = { sourceId: string; memoryId: string | null; title: string; quote: string | null };
@@ -8,7 +8,7 @@ type Claim = {
   claimId: string;
   value: string;
   status: string;
-  confidence: number;
+  trust: Trust;
   validFrom: string | null;
   validUntil: string | null;
   observedAt: string | null;
@@ -58,7 +58,7 @@ function when(c: Claim) {
 export default async function EntityPage({ params }: { params: Promise<{ space: string; entity: string }> }) {
   const { space, entity } = await params;
   const e = await api<Entity>(`/v1/knowledge/entities/${encodeURIComponent(entity)}?space=${encodeURIComponent(space)}`);
-  const changed = e.facts.filter((f) => f.timeline.length > 1).length;
+  const changed = e.facts.filter((f) => f.timeline.filter((c) => c.status !== "PLANNED").length > 1).length;
   const conflicts = e.facts.filter((f) => f.disputed).length;
   return (
     <>
@@ -109,13 +109,18 @@ export default async function EntityPage({ params }: { params: Promise<{ space: 
               </div>
               <ol className="timeline">
                 {f.timeline.map((c) => (
-                  <li key={c.claimId} className={f.current.includes(c.claimId) ? "now" : "past"}>
+                  <li key={c.claimId} className={f.current.includes(c.claimId) ? "now" : c.status === "PLANNED" ? "planned" : "past"}>
                     <div className="between">
                       <span>
                         <span className="value">{c.value}</span> <Status status={c.status} />
                       </span>
                       <span className="small muted">{when(c)}</span>
                     </div>
+                    {f.current.includes(c.claimId) && (
+                      <p className="small muted">
+                        {c.trust.level} trust: {trustReasons(c.trust)}
+                      </p>
+                    )}
                     <Sources support={c.support} />
                   </li>
                 ))}

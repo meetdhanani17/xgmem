@@ -150,6 +150,11 @@ tr:last-child td { border-bottom: 0; }
 .memory a:hover { color: var(--accent-text); }
 .memory .content { white-space: pre-wrap; color: var(--muted); margin-top: 4px; max-height: 4.6em; overflow: hidden; }
 .body { white-space: pre-wrap; color: var(--text); }
+.dups { display: grid; gap: 14px; margin-bottom: 16px; }
+.dups legend { margin-bottom: 8px; }
+.dup { flex-direction: row; align-items: flex-start; gap: 10px; font-weight: 400; font-size: 14.5px; cursor: pointer; }
+.dup input { width: 16px; height: 16px; padding: 0; margin-top: 3px; flex: none; accent-color: var(--accent); }
+.dup .body { display: block; margin-top: 2px; }
 
 /* small screens: sidebar becomes a top bar (brand + sign out, then a scrolling nav row) */
 @media (max-width: 820px) {

@@ -3,10 +3,10 @@ import { BadRequestException, HttpException, NotFoundException } from "@nestjs/c
 import WordExtractor from "word-extractor";
 import { z } from "zod";
 import { audit, type Ctx, pool, withUser } from "./db";
+import { confirm, findDuplicate } from "./dedupe";
 import { embedMemory } from "./embed";
 import { type Extracted, extractFromDocument, extractionEnabled, extractionModel, mayCall, pauseCalls, RateLimited } from "./llm";
-import { clean, label, normalizeWhere, spaces, targetSpace, Where, writeChunks } from "./memories";
-import { recordMemory } from "./knowledge/ledger";
+import { clean, label, normalizeWhere, insertMemory, spaces, targetSpace, Where } from "./memories";
 import { redact, stripPrivate } from "./redact";
 
 // Document import. A user uploads a file; its text is extracted here (PDF, Word .docx/.doc, plain
@@ -20,7 +20,6 @@ export const MAX_BYTES = 10 * 1024 * 1024;
 const MAX_CHARS = 240_000; // 8 windows; longer documents are cut, and the import says so
 const WINDOW_CHARS = 30_000;
 const MIN_CONFIDENCE = () => Number(process.env.FLASHMEMORY_EXTRACT_MIN_CONFIDENCE ?? 0.6);
-const DUPLICATE_SIMILARITY = 0.9; // cosine; as in capture
 const MAX_ATTEMPTS = 3;
 
 type Format = "pdf" | "docx" | "doc" | "txt" | "md";
@@ -161,20 +160,24 @@ async function saveOne(ctx: Ctx, job: Job, it: Extracted): Promise<boolean> {
     // The uploader may have lost access since uploading: then nothing is saved.
     const space = (await spaces(c, ctx, true)).find((s) => s.id === job.space_id);
     if (!space) return false;
-    const dup = await c.query(
-      `SELECT 1 - (embedding <=> $1::vector) AS sim FROM memories
-        WHERE space_id = $2 AND status IN ('active', 'pending') ORDER BY embedding <=> $1::vector LIMIT 1`,
-      [vectors[0], space.id]
-    );
-    if (dup.rows[0] && Number(dup.rows[0].sim) >= DUPLICATE_SIMILARITY) return false;
-    const { rows } = await c.query(
-      `INSERT INTO memories (space_id, title, content, kind, origin, status, source_agent, created_by, embedding, context, source_document)
-       VALUES ($1, $2, $3, $4, 'AGENT_INFERRED', 'active', 'document', $5, $6, $7, $8) RETURNING id`,
-      [space.id, title, content, it.kind, ctx.userId, vectors[0], job.context, job.id]
-    );
-    await writeChunks(c, rows[0].id, space.id, vectors);
-    await recordMemory(c, rows[0].id);
-    await audit(c, ctx, "memory.import", rows[0].id, { space: space.id, document: job.id, confidence: it.confidence });
+    const { match } = await findDuplicate(c, { title, content, origin: "AGENT_INFERRED", spaceId: space.id, context: job.context, vector: vectors[0] });
+    if (match && !match.changed) {
+      await confirm(c, match.id);
+      return false;
+    }
+    const memoryId = await insertMemory(c, ctx, {
+      spaceId: space.id,
+      title,
+      content,
+      kind: it.kind,
+      origin: "AGENT_INFERRED",
+      context: job.context,
+      vectors,
+      agent: "document",
+      document: job.id,
+      supersedes: match?.id,
+    });
+    await audit(c, ctx, "memory.import", memoryId, { space: space.id, document: job.id, confidence: it.confidence });
     return true;
   });
 }

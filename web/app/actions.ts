@@ -415,6 +415,33 @@ export async function rejectMemory(_: State, f: FormData) {
   });
 }
 
+// ---------- duplicates ----------
+
+export async function mergeDuplicates(_: State, f: FormData) {
+  return act(async () => {
+    const keep = s(f, "keep");
+    if (!keep) return { error: "Choose the memory to keep" };
+    const remove = f.getAll("id").filter((id) => id !== keep);
+    const r = await api<{ merged: number }>("/v1/memories/duplicates/merge", { method: "POST", body: { keep, remove } });
+    return `Merged ${r.merged + 1} memories into one`;
+  });
+}
+
+export async function keepDuplicates(_: State, f: FormData) {
+  return act(async () => {
+    await api("/v1/memories/duplicates/dismiss", { method: "POST", body: { ids: f.getAll("id") } });
+    return "Kept as separate memories";
+  });
+}
+
+/** Undoes a merge or an automatic update: the older memory is current again, next to the newer one. */
+export async function separateMemory(_: State, f: FormData) {
+  return act(async () => {
+    await api(`/v1/memories/${s(f, "id")}/separate`, { method: "POST" });
+    return "Restored as its own memory";
+  });
+}
+
 export async function setCapture(_: State, f: FormData) {
   return act(async () => {
     const capture = f.get("capture") === "on";

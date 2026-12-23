@@ -3,8 +3,8 @@ import { z } from "zod";
 import { audit, type Ctx, pool, tx, withUser } from "./db";
 import { embedMemory } from "./embed";
 import { type Extracted, extractionEnabled, extractionModel, extractMemories, mayCall, pauseCalls, RateLimited } from "./llm";
-import { clean, normalizeRemote, spaces, writeChunks } from "./memories";
-import { recordMemory } from "./knowledge/ledger";
+import { confirm, findDuplicate } from "./dedupe";
+import { clean, insertMemory, normalizeRemote, spaces } from "./memories";
 import { redact, stripPrivate } from "./redact";
 
 // Automatic capture. Agent plugins post each finished turn of a session here (prompt + final reply,
@@ -15,7 +15,6 @@ const IDLE_MINUTES = () => Number(process.env.FLASHMEMORY_CAPTURE_IDLE_MINUTES ?
 const MIN_CONFIDENCE = () => Number(process.env.FLASHMEMORY_EXTRACT_MIN_CONFIDENCE ?? 0.6);
 /** Extracted memories at or above this confidence skip the inbox. Unset or empty = review everything. */
 const AUTO_APPROVE = () => Number(process.env.FLASHMEMORY_AUTO_APPROVE_CONFIDENCE || Infinity);
-const DUPLICATE_SIMILARITY = 0.9; // cosine; at or above this an extracted memory is a duplicate
 const MAX_TRANSCRIPT_CHARS = 120_000; // sent to the LLM; the newest part wins
 const MAX_ATTEMPTS = 3;
 /** For tests; the limit is shared with knowledge extraction (llm.ts). */
@@ -71,7 +70,6 @@ export async function capture(ctx: Ctx, input: unknown) {
 async function saveExtracted(ctx: Ctx, session: { project_id: string | null; agent: string; repo: string | null; session_key: string }, it: Extracted) {
   const { title, content } = clean(it.title, it.content);
   const vectors = await embedMemory(title, content);
-  const vector = vectors[0];
   return withUser(ctx, async (c) => {
     const writable = await spaces(c, ctx, true);
     const project = session.project_id ? writable.find((s) => s.project_id === session.project_id) : undefined;
@@ -82,25 +80,31 @@ async function saveExtracted(ctx: Ctx, session: { project_id: string | null; age
     // or the model judged it general (scope "personal"): then it applies everywhere.
     const here = session.project_id ? `project:${session.project_id}` : session.repo ? `repo:${session.repo}` : null;
     const context = space.kind === "personal" && it.scope !== "personal" && it.kind !== "preference" ? here : null;
-    const dup = await c.query(
-      `SELECT 1 - (embedding <=> $1::vector) AS sim FROM memories
-        WHERE space_id = $2 AND status IN ('active', 'pending') ORDER BY embedding <=> $1::vector LIMIT 1`,
-      [vector, space.id]
-    );
-    if (dup.rows[0] && Number(dup.rows[0].sim) >= DUPLICATE_SIMILARITY) return null;
-    // ponytail: near-duplicates that contradict an existing memory land in the inbox like any other; a
-    // reviewer resolves them. Add contradiction detection if the inbox gets noisy.
+    const { match } = await findDuplicate(c, { title, content, origin: "AGENT_INFERRED", spaceId: space.id, context, vector: vectors[0] }, ["active", "pending"]);
+    // Said again without a new name or value: that confirms what is there.
+    if (match && !match.changed) {
+      if (match.status === "active") await confirm(c, match.id);
+      return null;
+    }
     // The model rates its own confidence; auto-approval trusts that rating (no second check).
     const status = it.confidence >= AUTO_APPROVE() ? "active" : "pending";
-    const { rows } = await c.query(
-      `INSERT INTO memories (space_id, title, content, kind, origin, status, source_agent, source_repo, source_session, created_by, embedding, context)
-       VALUES ($1, $2, $3, $4, 'AGENT_INFERRED', $10, $5, $6, $7, $8, $9, $11) RETURNING id`,
-      [space.id, title, content, it.kind, session.agent, session.repo, session.session_key, ctx.userId, vector, status, context]
-    );
-    await writeChunks(c, rows[0].id, space.id, vectors);
-    await recordMemory(c, rows[0].id); // only auto-approved (active) ones; the rest join on approval
-    await audit(c, ctx, "memory.extract", rows[0].id, { space: space.id, status, confidence: it.confidence });
-    return rows[0].id as string;
+    // A changed value replaces the old one now when it needs no review, else when it is approved.
+    const memoryId = await insertMemory(c, ctx, {
+      spaceId: space.id,
+      title,
+      content,
+      kind: it.kind,
+      origin: "AGENT_INFERRED",
+      status,
+      context,
+      vectors,
+      agent: session.agent,
+      repo: session.repo,
+      session: session.session_key,
+      supersedes: status === "active" && match?.status === "active" ? match.id : null,
+    });
+    await audit(c, ctx, "memory.extract", memoryId, { space: space.id, status, confidence: it.confidence });
+    return memoryId;
   });
 }
 

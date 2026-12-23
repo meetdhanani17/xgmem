@@ -3,7 +3,7 @@ import { SpacePicker } from "@/components/SpacePicker";
 import { api } from "@/lib/api";
 import { pickable, type Space, spaceHint, spaceName } from "@/lib/spaces";
 
-type Memory = { id: string; title: string; content: string; kind: string; origin: string; space: string; created_at: string };
+type Memory = { id: string; title: string; content: string; kind: string; origin: string; space: string; created_at: string; notes?: string[] };
 
 /** Search query string for the "In" choice: all, personal, organization or workspace:<name>. */
 function scopeQuery(scope: string) {
@@ -29,7 +29,7 @@ export default async function MemoriesPage({
       <h1>Memories</h1>
       <p className="muted">
         What your AI assistants have learned while you work, and what was taken from documents you imported. To add more, connect an assistant or{" "}
-        <Link href="/documents">import a document</Link>.
+        <Link href="/documents">import a document</Link>. Saved something twice? <Link href="/duplicates">Review duplicates</Link>.
       </p>
       <form className="card row" action="/memories">
         <label className="grow">
@@ -80,6 +80,11 @@ export default async function MemoriesPage({
               <span className="tag">{m.kind}</span>
               <span className="tag">{m.origin.toLowerCase().replace("_", " ")}</span>
             </div>
+            {m.notes?.map((n) => (
+              <div key={n} className="small muted">
+                {n.charAt(0).toUpperCase() + n.slice(1)}
+              </div>
+            ))}
             <div className="content">{m.content}</div>
           </div>
         ))}

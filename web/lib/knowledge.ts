@@ -7,7 +7,29 @@ export const statusLabel: Record<string, { text: string; tone: "ok" | "bad" | ""
   SUPERSEDED: { text: "replaced", tone: "" },
   HISTORICAL: { text: "earlier value", tone: "" },
   RETRACTED: { text: "withdrawn", tone: "" },
+  PLANNED: { text: "planned", tone: "" },
 };
+
+export type Trust = {
+  level: "high" | "medium" | "low";
+  independent: number;
+  basis: "person" | "verified" | "document" | "assistant";
+  quoted: boolean;
+  lastConfirmed: string | null;
+  stale: boolean;
+};
+
+/** Why a value deserves the trust it gets, in words. */
+export function trustReasons(t: Trust) {
+  return [
+    { person: "stated by a person", verified: "checked against the source", document: "from a document", assistant: "noted by an assistant" }[t.basis],
+    t.independent > 1 && `${t.independent} independent sources`,
+    t.lastConfirmed && `last confirmed ${day(t.lastConfirmed)}`,
+    t.stale && "possibly outdated",
+  ]
+    .filter(Boolean)
+    .join(" · ");
+}
 
 /** "reports_to" -> "reports to" */
 export const humanize = (s: string) => s.replace(/_/g, " ");

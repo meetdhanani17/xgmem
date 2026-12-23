@@ -8,7 +8,7 @@ import path from "node:path";
 //
 // Structured values cross into the addon as JSON text (faster than per-field N-API conversion).
 
-export type ClaimStatus = "ACTIVE" | "SUPERSEDED" | "DISPUTED" | "RETRACTED" | "HISTORICAL" | "UNVERIFIED";
+export type ClaimStatus = "ACTIVE" | "SUPERSEDED" | "DISPUTED" | "RETRACTED" | "HISTORICAL" | "UNVERIFIED" | "PLANNED";
 export type EntityType = string;
 
 export type SourceChunk = { idx: number; text: string };
@@ -23,6 +23,7 @@ export type ExtractedClaim = {
   cardinality: "one" | "many";
   validFrom: string | null;
   change: boolean;
+  state?: "planned" | "past"; // left out = true now
   confidence: number;
   importance: number;
   evidence: string | null;
@@ -94,7 +95,7 @@ export type Plan = {
   supersedes: { from: string; to: string }[];
   contradicts: { a: string; b: string }[];
   relations: { from: string; to: string; predicate: string; claimId: string }[];
-  decisions: { claimId: string; action: "create" | "reinforce" | "supersede" | "dispute" | "historical" | "revised" }[];
+  decisions: { claimId: string; action: "create" | "reinforce" | "supersede" | "dispute" | "historical" | "planned" | "revised" }[];
 };
 
 export type RankInput = {

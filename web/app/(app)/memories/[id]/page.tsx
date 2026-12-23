@@ -1,5 +1,5 @@
 import Link from "next/link";
-import { forgetMemory } from "@/app/actions";
+import { forgetMemory, separateMemory } from "@/app/actions";
 import { Form } from "@/components/Form";
 import { api } from "@/lib/api";
 import { spaceHint, spaceName } from "@/lib/spaces";
@@ -17,6 +17,8 @@ type Memory = {
   source_repo: string | null;
   created_by: string | null;
   created_at: string;
+  confirmed_at: string | null;
+  merged_into: string | null;
   space: string;
   source_document: { id: string; filename: string } | null;
 };
@@ -33,7 +35,7 @@ export default async function MemoryPage({ params }: { params: Promise<{ id: str
       <div className="card">
         <div className="between">
           <h1 style={{ margin: 0 }}>{m.title}</h1>
-          {m.status === "superseded" && <span className="tag">old version</span>}
+          {m.status === "superseded" && <span className="tag">{m.merged_into ? "merged duplicate" : "old version"}</span>}
         </div>
         <div className="row small" style={{ gap: 6, margin: "8px 0 12px" }}>
           <span className="tag blue" title={spaceHint(m.space)}>{spaceName(m.space)}</span>
@@ -43,6 +45,7 @@ export default async function MemoryPage({ params }: { params: Promise<{ id: str
         <div className="body">{m.content}</div>
         <p className="small muted" style={{ marginTop: 12 }}>
           {m.created_by ?? "unknown"} · {new Date(m.created_at).toLocaleString()}
+          {m.confirmed_at && ` · confirmed ${new Date(m.confirmed_at).toLocaleDateString()}`}
           {m.source_agent && m.source_agent !== "document" && ` · via ${m.source_agent}`}
           {m.source_repo && ` · ${m.source_repo}`}
           {m.source_document && (
@@ -56,8 +59,22 @@ export default async function MemoryPage({ params }: { params: Promise<{ id: str
           {m.supersedes_id && <Link href={`/memories/${m.supersedes_id}`}>← Previous version</Link>}
           {m.supersedes_id && m.superseded_by && " · "}
           {m.superseded_by && <Link href={`/memories/${m.superseded_by}`}>Newer version →</Link>}
+          {m.merged_into && <Link href={`/memories/${m.merged_into}`}>Merged into this memory →</Link>}
         </p>
       </div>
+
+      {(m.merged_into || m.superseded_by) && (
+        <div className="card between">
+          <div>
+            <strong>Not the same thing?</strong>
+            <p className="muted small">Makes this its own current memory again. The newer one stays, and the two are never merged again.</p>
+          </div>
+          <Form action={separateMemory}>
+            <input type="hidden" name="id" value={m.id} />
+            <button type="submit" className="secondary">Restore this memory</button>
+          </Form>
+        </div>
+      )}
 
       <div className="card danger-zone between">
         <div>

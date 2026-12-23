@@ -69,6 +69,7 @@ export const memorySource = (m: {
   origin?: string | null;
   created_by?: string | null;
   supersedes_id?: string | null;
+  created_at?: Date;
 }): SourceRecord => ({
   spaceId: m.space_id,
   memoryId: m.id,
@@ -79,6 +80,7 @@ export const memorySource = (m: {
   context: m.context ?? null,
   origin: m.origin ?? null,
   createdBy: m.created_by ?? null,
+  observedAt: m.created_at?.toISOString() ?? null,
 });
 
 /** Hook for every memory write: queues the memory version for the graph once it is active. Same
@@ -86,7 +88,7 @@ export const memorySource = (m: {
 export async function recordMemory(c: PoolClient, memoryId: string) {
   if (!graphEnabled()) return;
   const { rows } = await c.query(
-    "SELECT id, space_id, title, content, kind, context, origin, created_by, supersedes_id, status FROM memories WHERE id = $1",
+    "SELECT id, space_id, title, content, kind, context, origin, created_by, supersedes_id, created_at, status FROM memories WHERE id = $1",
     [memoryId]
   );
   if (rows[0]?.status === "active") await recordSource(c, memorySource(rows[0]));

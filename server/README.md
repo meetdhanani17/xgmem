@@ -92,8 +92,11 @@ A **workspace** groups the memories of one client, campaign, deal pipeline, team
 | `POST /v1/auth/logout`, `POST /v1/auth/switch {organizationId}`, `PUT /v1/auth/password {current, next}` | session                                                                                             |
 | `GET/POST /v1/orgs`, `PATCH /v1/org {name}`, `DELETE /v1/org {confirm}`                                  | list/create orgs; rename (admin); delete (owner, repeat the name)                                   |
 | `GET /v1/spaces`, `GET /v1/memories?space=&limit=&before=`                                               | readable spaces (`{id, space, kind, name}`); browse one                                             |
-| `POST /v1/memories`                                                                                      | `{title, content, kind?, scope?, workspace?, repo?, applies_to?, origin?}`                                         |
-| `GET /v1/memories/search?q=&scope=&workspace=&repo=&limit=`                                                | hybrid search                                                                                       |
+| `POST /v1/memories` | `{title, content, kind?, scope?, workspace?, repo?, applies_to?, origin?, keep_separate?}`; returns `action`: `created`, `updated` (it said the same as an existing memory, which is now its previous version) or `already_saved` |
+| `GET /v1/memories/search?q=&scope=&workspace=&repo=&limit=`                                                | memories by text, meaning and what the knowledge graph links; `notes` say what is outdated or only planned, `duplicates` lists near-copies left out |
+| `GET /v1/memories/duplicates` | groups of likely duplicates in spaces you can write, with the one suggested to keep; changes nothing |
+| `POST /v1/memories/duplicates/merge {keep, remove[]}`, `POST …/dismiss {ids[]}` | keep one and retire the others (not deleted), or mark them as not duplicates |
+| `POST /v1/memories/:id/separate` | undo a merge or an automatic update: the older memory is current again |
 | `GET/PUT/DELETE /v1/memories/:id`                                                                        | read, new version, forget (also rejects a pending memory)                                           |
 | `GET /v1/inbox`, `POST /v1/memories/:id/approve {title?, content?, kind?}`                               | extracted memories waiting for review; approve with edits                                           |
 | `POST /v1/documents?filename=&workspace=&scope=` (body: the file, `application/octet-stream`)            | import a PDF, Word (.docx/.doc), .txt or .md file (≤ 10 MB): `202`; its text is redacted and an LLM extracts memories into the space in the background (needs `OPENROUTER_API_KEY`). The file is not kept. |
@@ -224,8 +227,16 @@ retrieval   exact entity/identifier → full-text + vector → 1-hop expansion �
 - **Claim statuses:** `ACTIVE`, `SUPERSEDED` (a later value replaced it: later valid time, an
   explicit change, or an edit of the memory that said it), `DISPUTED` (incompatible values with no
   basis to pick one: both kept, linked, flagged in every answer), `HISTORICAL` (true before the
-  current value, or dropped by an edit), `UNVERIFIED` (low confidence). New information never
+  current value, stated as past, or dropped by an edit), `PLANNED` (a plan: never replaces what holds
+  now), `UNVERIFIED` (low confidence). New information never
   silently overwrites old; valid time and observation time are kept separately.
+- **Trust** (`src/knowledge/trust.ts`) is separate from the extractor's confidence, which only says how
+  clearly a text states something. It looks at who stands behind a claim (a person, a checked source, a
+  document, an assistant), whether an exact quote was found, how many *independent* sources agree
+  (reworded copies count once) and whether others disagree. `trust` gives `level` (high/medium/low), the
+  reasons, `lastConfirmed`, and `stale` after `FLASHMEMORY_STALE_DAYS` (180) without confirmation.
+- **Questions about a kind of thing** ("my projects", "which books", "our tools") name no entity, so they
+  are answered from entities of that type, taking turns so one well-documented project does not fill the list.
 - **Forget** is a real delete: chunks, and claims no other source supports, go; a value the forgotten
   claim had superseded or disputed becomes current again.
 - **Without an LLM key** the graph still holds chunks, vectors and identifier entities: exact lookups
@@ -254,13 +265,31 @@ retrieval   exact entity/identifier → full-text + vector → 1-hop expansion �
 | `POST /v1/knowledge/rebuild {space, reextract?}`    | rebuild a space's graph (needs write access)                |
 | `GET /v1/knowledge/status`                          | per space: revision, pending, dead events, last error       |
 
-MCP adds `search_knowledge`, `knowledge_history` and `ingest_document`, and `search_memory` appends
+MCP has `find_duplicates` and `merge_duplicates` (for groups the user agreed to). With the graph on it
+adds `search_knowledge`, `knowledge_history` and `ingest_document`, and `search_memory` appends
 the top current claims. Tests: with the engine installed, `FLASHMEMORY_FALKORDB_URL=redis://localhost:6380`
 (any FalkorDB, e.g. `docker run -p 6380:6379 falkordb/falkordb:6.2.1`) together with `DATABASE_URL`
 runs `test/knowledge*.test.mjs` against real FalkorDB; without the engine they are skipped.
 
 Not yet: hierarchical summaries and coverage scoring, SQS instead of the Postgres queue, S3 for
 source text, read replicas and multi-endpoint placement (`kg_partitions.endpoint` is ready for it).
+
+## Duplicates
+
+A save is compared with the closest memories in the same space (`src/dedupe.ts`). Closeness in meaning only
+picks candidates (cosine ≥ 0.9, or ≥ 0.8 under the same title); the words decide, because "60 requests" and
+"120 requests", or "light theme" and "dark theme", are as close as true rewordings:
+
+- **nothing new:** the existing memory is kept and marked confirmed today;
+- **the same thing reworded, or a new value under the same title:** it becomes the next version, history kept;
+- **a different name, number, negation or swapped word:** both are kept.
+
+An assistant's conclusion never replaces what a person stated. When unsure, both are kept and the pair shows up
+in the dashboard under Memories → Review duplicates, where a person merges or keeps them. Nothing is deleted by a
+merge, and *Restore this memory* undoes a merge or an automatic update.
+
+`bench/quality.mjs` checks duplicates, relevance, recall, trust and time on invented records (needs the engine and
+FalkorDB; seconds to run, no LLM calls).
 
 ## Load test
 

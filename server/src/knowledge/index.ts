@@ -8,7 +8,8 @@ import { clean, label, locationKeys, normalizeWhere, pick, resolveProject, type 
 import { dropGraph, graph, graphEnabled, graphExists, partitionFor, toVector } from "./graph";
 import { recordSource } from "./ledger";
 import { lastSync } from "./sync";
-import { claimHistory, entityDetail, graphView, listEntities, type RankedClaim, retrieveGraph } from "./retrieve";
+import { claimHistory, entityDetail, graphView, listEntities, type RankedClaim, retrieveGraph, sourceStates } from "./retrieve";
+import { STALE_DAYS, ageDays, trustText } from "./trust";
 
 // The knowledge API: hybrid graph retrieval, entity and claim history, document ingestion, status
 // and rebuild. Authorization is the same as for memories: a caller reaches only the graphs of spaces
@@ -35,10 +36,10 @@ async function partitionsOf(c: import("pg").PoolClient, ss: Space[]) {
   return rows as { space_id: string; graph_name: string; revision: string }[];
 }
 
-export async function search(ctx: Ctx, input: unknown) {
+export async function search(ctx: Ctx, input: unknown, queryVector?: string) {
   requireGraph();
   const a = normalizeWhere(KnowledgeSearchInput.parse(input));
-  const vector = toVector(await embed(a.query, "query"));
+  const vector = toVector(queryVector ?? (await embed(a.query, "query")));
   const scoped = await withUser(ctx, async (c) => {
     const projectId = await resolveProject(c, ctx, a);
     const allowed = pick(await spaces(c, ctx), a.scope, projectId);
@@ -63,8 +64,9 @@ export async function search(ctx: Ctx, input: unknown) {
   const ok = results.filter((r): r is NonNullable<typeof r> => r !== null);
   const claims = ok
     .flatMap((r) => r.claims.map((c) => ({ ...c, space: r.space, spaceId: r.spaceId })))
-    .sort((x, y) => Number(y.why.exact) - Number(x.why.exact) || y.score - x.score)
+    .sort((x, y) => Number(y.why.exact) - Number(x.why.exact) || Number(y.why.typed) - Number(x.why.typed) || y.score - x.score)
     .slice(0, a.limit);
+  await addConfirmations(ctx, claims);
   const passages = ok
     .flatMap((r) => r.passages.map((p) => ({ ...p, space: r.space, spaceId: r.spaceId })))
     .sort((x, y) => y.score - x.score)
@@ -77,6 +79,52 @@ export async function search(ctx: Ctx, input: unknown) {
     revisions: Object.fromEntries(ok.map((r) => [r.spaceId, r.revision])),
     pending: scoped.pending, // events not yet in the graph: very recent memories may be missing
   };
+}
+
+/** A memory saved again without anything new is confirmed in Postgres only; count that as evidence of today. */
+async function addConfirmations(ctx: Ctx, claims: RankedClaim[]) {
+  const ids = [...new Set(claims.flatMap((c) => c.sources.filter((s) => s.current && s.memoryId).map((s) => s.memoryId!)))];
+  if (!ids.length) return;
+  const { rows } = await withUser(ctx, (c) => c.query("SELECT id, confirmed_at FROM memories WHERE id = ANY($1::uuid[]) AND confirmed_at IS NOT NULL", [ids]));
+  const at = new Map(rows.map((r) => [r.id as string, new Date(r.confirmed_at).toISOString()]));
+  for (const c of claims) {
+    const last = [c.trust.lastConfirmed, ...c.sources.map((s) => (s.memoryId ? at.get(s.memoryId) : undefined))].filter((d): d is string => !!d).sort().at(-1) ?? null;
+    c.trust = { ...c.trust, lastConfirmed: last, stale: last !== null && ageDays(last) > STALE_DAYS() };
+  }
+}
+
+export type MemoryState = { outdated: boolean; planned: boolean; notes: string[] };
+
+/** What the graph knows about whether these memories still hold, by memory id. */
+export async function memoryStates(ctx: Ctx, memoryIds: string[]): Promise<Map<string, MemoryState>> {
+  const out = new Map<string, MemoryState>();
+  if (!graphEnabled() || !memoryIds.length) return out;
+  const parts = await withUser(ctx, async (c) => {
+    const { rows } = await c.query(
+      `SELECT p.graph_name, array_agg(m.id) AS ids FROM memories m JOIN kg_partitions p ON p.space_id = m.space_id WHERE m.id = ANY($1::uuid[]) GROUP BY 1`,
+      [memoryIds]
+    );
+    return rows as { graph_name: string; ids: string[] }[];
+  });
+  await Promise.all(
+    parts.map(async (p) => {
+      if (!(await graphExists(p.graph_name))) return;
+      for (const s of await sourceStates(await graph(p.graph_name), p.ids)) {
+        const m = out.get(s.sourceId) ?? { outdated: false, planned: false, notes: [] };
+        const what = `${s.entity} ${s.predicate.replace(/_/g, " ")}${s.scope ? ` (${s.scope})` : ""}`;
+        const now = s.now.length ? `; now ${s.now.slice(0, 3).join(", ")}` : "";
+        if (s.status === "PLANNED") {
+          m.planned = true;
+          m.notes.push(`plan, not current: ${what} ${s.value}${now}`);
+        } else {
+          m.outdated = true;
+          m.notes.push(`outdated: ${what} was ${s.value}${now}`);
+        }
+        out.set(s.sourceId, { ...m, notes: m.notes.slice(0, 3) });
+      }
+    })
+  );
+  return out;
 }
 
 /** The partition of one readable space, or 404. */
@@ -239,7 +287,7 @@ export async function rebuild(ctx: Ctx, input: unknown) {
               encode(sha256(convert_to(m.title || E'\\n' || m.content, 'UTF8')), 'hex'), -- = ledger.contentHash
               m.kind, m.context, m.origin, m.created_by, m.created_at, m.created_at
          FROM memories m
-        WHERE m.space_id = $1 AND m.status IN ('active', 'superseded')
+        WHERE m.space_id = $1 AND m.status IN ('active', 'superseded') AND m.merged_into IS NULL
           AND NOT EXISTS (SELECT 1 FROM kg_sources k WHERE k.id = m.id)`,
       [space.id]
     );
@@ -267,11 +315,11 @@ export async function rebuild(ctx: Ctx, input: unknown) {
 export function formatClaims(claims: (RankedClaim & { space: string; spaceId: string })[]) {
   return claims.map((c) => {
     const when = [c.validFrom && `from ${c.validFrom.slice(0, 10)}`, c.validUntil && `until ${c.validUntil.slice(0, 10)}`].filter(Boolean).join(" ");
-    const flag = c.status === "ACTIVE" ? "" : ` [${c.status}${c.status === "DISPUTED" ? ": conflicting sources" : ""}]`;
+    const flag = { ACTIVE: "", DISPUTED: " [DISPUTED: conflicting sources]", PLANNED: " [PLANNED: not current yet]" }[c.status as string] ?? ` [${c.status}]`;
     const src = c.sources
       .slice(0, 3)
       .map((s) => (s.memoryId ? `memory ${s.memoryId}` : `source ${s.sourceId}`) + (s.quote ? `: "${s.quote.slice(0, 160)}"` : ""))
       .join("; ");
-    return `- ${c.entity.name} · ${c.predicate.replace(/_/g, " ")}${c.scope ? ` (${c.scope})` : ""}: ${c.value}${flag}${when ? ` (${when})` : ""}\n  claim ${c.claimId} in ${c.space} (space ${c.spaceId}), confidence ${c.confidence.toFixed(2)}; evidence: ${src || "none"}`;
+    return `- ${c.entity.name} · ${c.predicate.replace(/_/g, " ")}${c.scope ? ` (${c.scope})` : ""}: ${c.value}${flag}${when ? ` (${when})` : ""}\n  claim ${c.claimId} in ${c.space} (space ${c.spaceId}), trust ${c.trust.level} (${trustText(c.trust, c.space === "personal")}); evidence: ${src || "none"}`;
   });
 }
