@@ -13,7 +13,9 @@ import { label, locationKeys, MIN_SIMILARITY, normalizeWhere, resolveProject, se
 // Text search alone misses a memory that never uses the question's words ("which books..." and a note
 // that only names the book), though the graph knows what it is about. So the memories behind the best
 // graph matches join the list (Reciprocal Rank Fusion, as inside memory search), near-copies collapse
-// into one result, and memories whose facts no longer hold are labelled and ranked lower.
+// into one result. Memories with facts that no longer hold are labelled, and ranked lower only when
+// nothing else in them holds: most memories state several things, and one replaced detail says little
+// about the rest.
 // Fails open: with the graph off or unreachable this is plain memory search.
 
 type Hit = Awaited<ReturnType<typeof search>>[number];
@@ -28,6 +30,9 @@ type Facts = Awaited<ReturnType<typeof kg.search>>;
 
 const K = 60; // RRF constant, as in memory search
 const POOL = 20; // candidates from each side
+// The graph is a hint, not an equal voter: with a full vote it pushed out better text matches. Chosen on
+// half of DolphinBench's 600 requests (0.15 to 0.35 score alike), confirmed on the other half.
+const GRAPH_VOTE = 0.25;
 const ABOUT_THE_PAST = /\b(was|were|did|used to|previous(ly)?|before|earlier|formerly|history|historical|originally|initially|old|past|changed?)\b/i;
 const ABOUT_PLANS = /\b(plan(s|ned|ning)?|next|future|upcoming|roadmap|will|going to|proposed)\b/i;
 /** Kinds that describe a state of the world, which goes out of date. Decisions and preferences hold until changed. */
@@ -73,7 +78,7 @@ export async function recall(ctx: Ctx, input: unknown): Promise<{ hits: Recalled
     // The question asks for a kind of thing and the graph has some: they are the answer, and text that
     // merely sounds alike gets no second vote for it.
     if (g.typed.length) add(g.typed, 3);
-    else add(g.direct, 1);
+    else add(g.direct, GRAPH_VOTE);
   }
   const found = new Map<string, Recalled>(base.map((h) => [h.id, h]));
   const extra = [...scores.keys()].filter((id) => !found.has(id));

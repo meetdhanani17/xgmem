@@ -47,6 +47,13 @@ test("compare: the words decide what is the same", () => {
   assert.equal(v(["Billing owner", "Billing is owned by Priya."], ["Billing owner", "Billing is owned by Ravi."], { next: "AGENT_INFERRED" }), "different");
 });
 
+test("a kind of thing is asked for, not just mentioned", () => {
+  const { mainlyAsksKind } = require("../dist/knowledge/retrieve.js");
+  for (const q of ["which books have I researched", "what are my projects and their tech stacks", "list the people I work with"]) assert.ok(mainlyAsksKind(q), q);
+  for (const q of ["Email privacy the handling instructions for the customer copy request received this morning", "Create a short archive document with the planned merge timing before the March outage", "zxqv"]) assert.ok(!mainlyAsksKind(q), q);
+  assert.ok(!mainlyAsksKind(""));
+});
+
 const ready = process.env.DATABASE_URL && process.env.FLASHMEMORY_FALKORDB_URL;
 const { engineAvailable, engineError } = require("../dist/knowledge/engine.js");
 const skip = !engineAvailable() ? engineError() : !ready && "DATABASE_URL and FLASHMEMORY_FALKORDB_URL not set";
@@ -77,7 +84,8 @@ test("memory quality", { skip }, async (t) => {
     const text = await r.text();
     return { status: r.status, body: text ? JSON.parse(text) : null };
   };
-  const alice = as((await bootstrap(`Quality ${run}`, `alice-${run}@q.test`)).token);
+  const boss = await bootstrap(`Quality ${run}`, `alice-${run}@q.test`);
+  const alice = as(boss.token);
   const eve = as((await bootstrap(`Quality other ${run}`, `eve-${run}@q.test`)).token);
   assert.equal((await alice("POST", "/v1/admin/users", { email: `carol-${run}@q.test` })).status, 201);
   const carol = as((await alice("POST", "/v1/tokens", { email: `carol-${run}@q.test` })).body.token);
@@ -243,6 +251,21 @@ test("memory quality", { skip }, async (t) => {
     } finally {
       delete process.env.FLASHMEMORY_STALE_DAYS;
     }
+  });
+
+  await t.test("one replaced detail does not count against the rest of a memory", async () => {
+    replies["Willow setup"] = { entities: [E("Willow", "PROJECT")], claims: [C("Willow", "hosting", "Heroku", { state: "past" }), C("Willow", "lead", "Tomas")] };
+    replies["Willow hosting"] = { entities: [E("Willow", "PROJECT")], claims: [C("Willow", "hosting", "Render")] };
+    replies["Willow first host"] = { entities: [E("Willow", "PROJECT")], claims: [C("Willow", "hosting", "Fly", { state: "past" })] };
+    const mixed = await save("Willow setup", "Tomas leads Willow. It was hosted on Heroku at first.");
+    await save("Willow hosting", "Willow is hosted on Render.");
+    const gone = await save("Willow first host", "Willow was hosted on Fly for a week.");
+    await drain();
+    const { memoryStates } = require("../dist/knowledge/index.js");
+    const s = await memoryStates({ userId: boss.userId, orgId: boss.orgId, role: "owner" }, [mixed.id, gone.id]);
+    assert.equal(s.get(mixed.id).outdated, false);
+    assert.match(s.get(mixed.id).notes[0], /^outdated: Willow hosting was Heroku/); // still said
+    assert.equal(s.get(gone.id).outdated, true);
   });
 
   await t.test("search keeps working when the graph is unreachable", async () => {

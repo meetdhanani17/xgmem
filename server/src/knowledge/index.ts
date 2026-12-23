@@ -93,6 +93,7 @@ async function addConfirmations(ctx: Ctx, claims: RankedClaim[]) {
   }
 }
 
+/** `outdated` / `planned`: nothing the memory states holds now. `notes` also covers single facts in it. */
 export type MemoryState = { outdated: boolean; planned: boolean; notes: string[] };
 
 /** What the graph knows about whether these memories still hold, by memory id. */
@@ -114,10 +115,10 @@ export async function memoryStates(ctx: Ctx, memoryIds: string[]): Promise<Map<s
         const what = `${s.entity} ${s.predicate.replace(/_/g, " ")}${s.scope ? ` (${s.scope})` : ""}`;
         const now = s.now.length ? `; now ${s.now.slice(0, 3).join(", ")}` : "";
         if (s.status === "PLANNED") {
-          m.planned = true;
+          m.planned ||= !s.holds;
           m.notes.push(`plan, not current: ${what} ${s.value}${now}`);
         } else {
-          m.outdated = true;
+          m.outdated ||= !s.holds;
           m.notes.push(`outdated: ${what} was ${s.value}${now}`);
         }
         out.set(s.sourceId, { ...m, notes: m.notes.slice(0, 3) });

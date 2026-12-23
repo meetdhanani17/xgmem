@@ -45,6 +45,14 @@ export function askedTypes(text: string) {
   return { things, tech: TECH_WORDS.test(text) };
 }
 
+/** Whether the kind of thing is what the text is about ("which books have I researched"), rather than a
+ * word in passing ("email the customer about ..."). */
+export function mainlyAsksKind(text: string) {
+  const terms = engine.terms(text);
+  const kinds = terms.filter((t) => TECH_WORDS.test(t) || TYPE_WORDS.some(([re]) => re.test(t)));
+  return kinds.length / terms.length >= 0.25;
+}
+
 export type Query = {
   text: string;
   vector: number[] | null; // null: lexical/exact only
@@ -198,7 +206,7 @@ export async function retrieveGraph(g: Graph, q: Query): Promise<{ claims: Ranke
   // A question about a kind of thing, naming none in particular.
   const asked = askedTypes(q.text);
   const generic = (name: string) => askedTypes(name).things.length > 0 || TECH_WORDS.test(name); // an entity called "Project" is not a name
-  const typed = (asked.things.length > 0 || asked.tech) && ![...seeds.values()].some((s) => !generic(s.name));
+  const typed = (asked.things.length > 0 || asked.tech) && mainlyAsksKind(q.text) && ![...seeds.values()].some((s) => !generic(s.name));
 
   // An identifier-only or name-only query that resolved fully needs no vector search.
   const covered = engine.terms(q.text).every((t) => [...seeds.values()].some((s) => engine.terms(s.name).includes(t)));
@@ -555,13 +563,14 @@ export async function graphView(g: Graph, o: { limit: number; together: boolean 
   return { nodes, edges, total, truncated: total > entities.length };
 }
 
-export type SourceState = { sourceId: string; entity: string; predicate: string; scope: string | null; value: string; status: ClaimStatus; now: string[] };
+/** `holds`: something else this source states is still current. */
+export type SourceState = { sourceId: string; entity: string; predicate: string; scope: string | null; value: string; status: ClaimStatus; now: string[]; holds: boolean };
 
 /** Facts these sources state that do not hold now: replaced, from an earlier stage, or only planned.
  * A source that also states the current value ("moved from A to B") is up to date and left out. */
 export async function sourceStates(g: Graph, sourceIds: string[]): Promise<SourceState[]> {
   if (!sourceIds.length) return [];
-  const rows = await read<Omit<SourceState, "now"> & { open: { value: string; status: string; sources: string[] }[] }>(
+  const rows = await read<Omit<SourceState, "now" | "holds"> & { open: { value: string; status: string; sources: string[] }[] }>(
     g,
     `MATCH (src:Source) WHERE src.source_id IN $ids
      MATCH (src)<-[:PART_OF]-(k:Chunk)<-[:SUPPORTED_BY]-(c:Claim) WHERE c.status IN ['SUPERSEDED', 'HISTORICAL', 'PLANNED']
@@ -574,8 +583,21 @@ export async function sourceStates(g: Graph, sourceIds: string[]): Promise<Sourc
             c.status AS status, collect({value: o.value_text, status: o.status, sources: by}) AS open`,
     { ids: sourceIds }
   );
+  const holds = new Set(
+    rows.length
+      ? (
+          await read<{ id: string }>(
+            g,
+            `MATCH (src:Source) WHERE src.source_id IN $ids
+             MATCH (src)<-[:PART_OF]-(:Chunk)<-[:SUPPORTED_BY]-(c:Claim) WHERE c.status IN ['ACTIVE', 'DISPUTED']
+             RETURN DISTINCT src.source_id AS id`,
+            { ids: [...new Set(rows.map((r) => r.sourceId))] }
+          )
+        ).map((r) => r.id)
+      : []
+  );
   return rows
     .map(({ open, ...r }) => ({ ...r, scope: r.scope || null, open: open.filter((o) => o.value) }))
     .filter((r) => !r.open.some((o) => o.sources.includes(r.sourceId)))
-    .map(({ open, ...r }) => ({ ...r, now: open.map((o) => o.value) }));
+    .map(({ open, ...r }) => ({ ...r, now: open.map((o) => o.value), holds: holds.has(r.sourceId) }));
 }
