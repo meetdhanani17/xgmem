@@ -135,7 +135,9 @@ function engineFile() {
     const report = process.report?.getReport() as { header?: { glibcVersionRuntime?: string } } | undefined;
     libc = report?.header?.glibcVersionRuntime ? "-gnu" : "-musl";
   }
-  return path.join(__dirname, "..", "..", "engine", `xgmem-engine.${process.platform}-${process.arch}${libc}.node`);
+  const at = (name: string) => path.join(__dirname, "..", "..", "engine", `${name}.${process.platform}-${process.arch}${libc}.node`);
+  // Builds up to v0.2.0 are named xgmem-engine.*
+  return !fs.existsSync(at("flashmemory-engine")) && fs.existsSync(at("xgmem-engine")) ? at("xgmem-engine") : at("flashmemory-engine");
 }
 
 let native: Native | null | undefined;

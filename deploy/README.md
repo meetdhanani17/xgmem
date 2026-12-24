@@ -15,9 +15,9 @@
    ```sh
    git clone https://github.com/meetdhanani17/xgmem.git && cd flashmemory/deploy
    cp .env.example .env && nano .env   # passwords (also FLASHMEMORY_FALKORDB_PASSWORD), admin email, SMTP, OpenRouter key
-   # The knowledge engine (private, compiled): its Linux build goes in ../server/engine before the image
-   # build. Needs a GitHub token that can read xgmemai/memory-extract-engine; Docker runs the script.
-   docker run --rm -e GITHUB_TOKEN=<token> -v "$PWD/../server:/s" -w /s node:24-slim node scripts/fetch-engine.mjs v0.2.0
+   # The knowledge engine (compiled Rust, from github.com/xgmemai/memory-extract-engine): its Linux build
+   # goes in ../server/engine before the image build. Docker runs the script.
+   docker run --rm -v "$PWD/../server:/s" -w /s node:24-slim node scripts/fetch-engine.mjs v0.2.0
    docker compose up -d --build
    docker compose logs server          # first boot prints your admin invite link
    curl http://127.0.0.1:3000/health   # {"ok":true}
@@ -79,7 +79,8 @@
 Nothing has to change on a running deployment; `git pull && docker compose up -d --build` is enough.
 
 - **Settings:** `FLASHMEMORY_*` in `.env` and on Vercel. Every old `XGMEM_*` name still works, so an existing `.env` keeps running; rename them whenever convenient.
-- **Kept under the old name, so no data moves:** the database and its user (`xgmem`), the Docker Compose project (`name: xgmem`, which the data volumes `xgmem_pgdata` and `xgmem_falkordata` are named after), the graph names in FalkorDB, the engine's files (`xgmem-engine.*.node`), the GitHub repository and the domains.
+- **Kept under the old name, so no data moves:** the database and its user (`xgmem`), the Docker Compose project (`name: xgmem`, which the data volumes `xgmem_pgdata` and `xgmem_falkordata` are named after), the graph names in FalkorDB, the GitHub repository and the domains.
+- **Knowledge engine:** its files are now `flashmemory-engine.*.node`; an installed `xgmem-engine.*.node` is still loaded when there is no new one.
 - **Tokens:** new ones start with `fmm_` (OAuth: `fmo_`, `fmr_`). Tokens issued as `xgm_…` keep working.
 - **Dashboard sign-in:** the session cookie is now `flashmemory_session`. The old `xgmem_session` is still accepted until the next sign-in, so nobody is signed out.
 - **Agents:** the MCP server is named `flashmemory` and plugins send `x-flashmemory-agent`. Connections set up under the old name keep working.

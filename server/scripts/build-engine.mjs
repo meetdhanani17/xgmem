@@ -19,7 +19,7 @@ try {
 execFileSync(process.execPath, ["scripts/build.mjs"], { cwd: src, stdio: "inherit" });
 let libc = "";
 if (process.platform === "linux") libc = process.report.getReport().header.glibcVersionRuntime ? "-gnu" : "-musl";
-const file = `xgmem-engine.${process.platform}-${process.arch}${libc}.node`;
+const file = `flashmemory-engine.${process.platform}-${process.arch}${libc}.node`;
 const dest = path.join(server, "engine");
 fs.mkdirSync(dest, { recursive: true });
 // copy then rename: a running server keeps the file it loaded instead of crashing on a rewrite
